@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "blocks": {
+    "capture_core": {
+      "spec_block": "capture_core",
+      "vlnv_candidates": ["undergraduate.local:ip:zcap_core"],
+      "interfaces": {"control": ["s_axi"], "samples": ["m_axis"]},
+      "pins": {"clock": ["aclk"], "reset": ["aresetn"]}
+    },
+    "processing_system": {
+      "spec_block": "processing_system",
+      "vlnv_candidates": ["xilinx.com:ip:processing_system7"],
+      "interfaces": {"control": ["M_AXI_GP0"]},
+      "pins": {"fabric_clock": ["FCLK_CLK0"], "fabric_reset": ["FCLK_RESET0_N"]}
+    },
+    "axi_dma": {
+      "spec_block": "axi_dma",
+      "vlnv_candidates": ["xilinx.com:ip:axi_dma"],
+      "interfaces": {"control": ["S_AXI_LITE"], "samples": ["S_AXIS_S2MM"], "data": ["M_AXI_S2MM"], "descriptors": ["M_AXI_SG"]},
+      "pins": {"s2mm_irq": ["s2mm_introut"]}
+    }
+  }
+}

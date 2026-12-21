@@ -1,0 +1,16 @@
+# 验证记录
+
+| 范围 | 结果 | 证据 |
+|---|---|---|
+| Spec Kit | 原生 `omp` 集成健康，活动 feature 可解析。8 项功能需求和 4 项成功标准都有任务，内置质量清单 16 项通过。 | [功能规格](../specs/001-zynq-triggered-capture/spec.md) · [任务](../specs/001-zynq-triggered-capture/tasks.md) |
+| Ross DesignSpec | 校验通过，3 个功能块、15 项契约，审计无失败、未知或阻塞项。 | `specs/001-zynq-triggered-capture/hardware/audit/report.txt`（本地生成） |
+| 工程重建 | 仅使用仓库内的 `hardware/bd/`、板卡定义和 RTL，在干净输出目录重建工程；`verify_rebuild: PASS`，重建的 `zcap.bd` 与基线逐字节一致。 | [重建入口](../hardware/bd/rebuild.tcl) · [块设计 Tcl](../hardware/bd/zcap_bd.tcl) |
+| RTL 仿真 | Windows 原生 XSim 2026.2 输出 `TEST_PASS`。覆盖 8 槽轮转、MMIO、AXI 背压、脉冲跨块、停止、溢出和重开。 | `build/xsim/zcap_core.summary.json`（本地生成） |
+| 独立综合 | Vivado 2026.2 对 `zcap_core` 用 `xc7z020clg400-2` 成功完成 OOC 综合，1,420 LUT、421 寄存器、0 BRAM、0 DSP。 | `build/zcap_core_ooc_utilization.rpt`（本地生成） |
+| 主机程序 | Windows 上的 4 项测试通过，含本地 UDP 回环、乱序/尾部缺失、事件文件验证。C 窗口测试覆盖 2047/2048 触发点、历史不足、零窗口和缺口。 | [验收脚本](../scripts/acceptance.ps1) |
+| Linux 编译 | Fedora 虚拟机中原生编译板端程序通过，错误样本数返回 2。Ubuntu 24.04 容器中用 `xilinx_v2026.2` 内核树构建出 ELF32 ARM 驱动对象，并交叉编译出 ELF32 ARM 用户程序。 | `build/arm/zcap.o`、`build/arm/zcap`（本地生成） |
+| 板级集成 | 原厂 PS7 预设 108 项读回一致。Ross 七阶段回放及独立交付工程通过，最终契约检查为 `PASS`。 | [板卡定义](../hardware/bd/boards/ax7z020_non_b/1.0/board.xml) · [预设](../hardware/bd/boards/ax7z020_non_b/1.0/preset.xml) |
+| 整机实现 | `xc7z020clg400-2` 布局布线、bitstream 和带 bitstream 的 XSA 导出通过。100 MHz 下 WNS +2.014 ns、WHS +0.036 ns，未约束的内部端点为 0。DRC 报告 AXI DMA 内部 BRAM 的一条 `REQP-181` advisory。XSA 中的 `.bit` 与实现产物逐字节一致。 | `build/release/zcap_routed.xsa`、`build/vivado_zcap/zcap.runs/impl_1/`（本地生成） |
+| SDT | SDTGen 2026.2 从带 bitstream 的 XSA 生成系统树，`dtc` 编译通过。核对了 UART1 `115200n8`、GEM0 的 `rgmii-id` 和 PHY 3，以及 `capture_core` 引用 S2MM 通道 1。`dtc` 报告生成树中的节点命名和地址属性警告。 | [设备树片段](../linux/image/zcap-system.dtsi) |
+
+构建产物和日志由本地构建生成，未纳入 Git。Linux 驱动已获得 ARM 对象编译证据；内核模块链接、Linux 实板启动及 1 MS/s 实测仍需单独验证。

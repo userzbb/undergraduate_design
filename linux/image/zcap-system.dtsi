@@ -1,0 +1,26 @@
+/* Include after the XSA-generated PL and PS descriptions. */
+/ {
+    compatible = "xlnx,ax7z020_non_b", "xlnx,zynq-7000";
+};
+
+&capture_core {
+    compatible = "ax7z020,zcap-1.0";
+    dmas = <&axi_dma 1>;
+    dma-names = "rx";
+    status = "okay";
+};
+
+/* AX7Z020 non-B, onboard KSZ9031RNX strapped to MDIO address 3. */
+&gem0 {
+    phy-mode = "rgmii-id";
+    phy-handle = <&zcap_phy>;
+
+    mdio {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        zcap_phy: ethernet-phy@3 {
+            reg = <3>;
+        };
+    };
+};

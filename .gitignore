@@ -1,0 +1,37 @@
+/build/
+/.vivado-ai/
+**/.ipiasm/
+**/.ipcfg/
+/NA/
+/.srcs/
+/.Xil/
+
+# Ross scratch outputs. Keep the reviewed hardware specification and IP intent.
+/specs/*/hardware/*
+!/specs/*/hardware/design_spec.json
+!/specs/*/hardware/binding_intent.json
+
+# Vivado and image outputs generated outside build/.
+*.xpr
+*.xsa
+*.dcp
+*.bit
+*.wic
+*.wic.*
+BOOT.BIN
+boot.bin
+/vivado_featurestore.json
+hs_err_pid*
+*.jou
+*.str
+*.o
+*.ko
+*.mod
+*.mod.c
+*.cmd
+Module.symvers
+modules.order
+__pycache__/
+*.py[cod]
+.venv/
+/linux/app/zcap

@@ -1,0 +1,81 @@
+{
+  "name": "ax7z020_triggered_capture",
+  "description": "AX7Z020 non-B digital waveform acquisition with PL trigger marking, DMA receive to DDR and a Linux-controlled PC demonstration.",
+  "target_device": "xc7z020clg400-2",
+  "board_part": "undergraduate.local:ax7z020_non_b:part0:1.0",
+  "blocks": [
+    {
+      "name": "processing_system", "workload_type": "custom_ps",
+      "description": "Zynq-7000 processing system with board-qualified DDR3, PS Ethernet, UART1 console and SD boot.",
+      "interfaces": [
+        {"name": "control", "protocol": "AXI4", "direction": "out"},
+        {"name": "high_performance", "protocol": "AXI4", "direction": "in"},
+        {"name": "fabric_irq", "protocol": "interrupt", "direction": "in"},
+        {"name": "ethernet", "protocol": "Ethernet", "direction": "bidirectional", "scope": "external"},
+        {"name": "console", "protocol": "UART", "direction": "bidirectional", "scope": "external"}
+      ],
+      "parameters": {"reference_clock_mhz": 33.333333, "ddr_bytes": 1073741824, "ethernet_mac": "GEM0", "rgmii_mio": "16-27", "mdio_mio": "52/53", "phy": "KSZ9031RNX", "phy_address": 3, "console": "UART1 MIO48/49 115200 8N1 via CP2102GM", "boot_medium": "MicroSD via SD0"}
+    },
+    {
+      "name": "capture_core", "workload_type": "custom_pl",
+      "description": "One test signal generation, threshold marking and framing peripheral with software control.",
+      "interfaces": [
+        {"name": "control", "protocol": "AXI4-Lite", "direction": "in"},
+        {"name": "samples", "protocol": "AXI4-Stream", "direction": "out", "width_bits": 32, "clock_mhz": 100}
+      ],
+      "parameters": {
+        "sample_rate_hz": 1000000, "sample_enable_divisor": 100, "samples_per_frame": 256,
+        "sample_value_bits": 16, "sample_flags_bits": 16, "trigger_flag_bit": 0,
+        "frame_magic": "ZCAP", "frame_version": 1, "frame_header_bytes": 32, "frame_bytes": 1056,
+        "frame_encoding": "Little endian: magic at 0, version u16 at 4, header bytes u16 at 6, frame seq u64 at 8, first sample u64 at 16, sample count u16 at 24, entry bytes u16 at 26, reserved u32 at 28; entries s16 sample and u16 flags at 32.",
+        "register_offsets": {"version": 0, "command": 4, "status": 8, "mode": 12, "threshold": 16, "pulse_index": [20, 24], "frame_limit": [28, 32], "source_samples": [36, 40], "source_frames": [44, 48]},
+        "control_bits": {"start": 0, "stop": 1, "clear": 2},
+        "status_bits": {"active": 0, "overflow": 1, "quiescent": 2},
+        "mode_values": {"ramp": 0, "pulse": 1},
+        "stop_behavior": "Drain complete frames on STOP; latch overflow and stop generation on exhausted capacity. Abort incomplete transfers before clearing faulted state."
+      }
+    },
+    {
+      "name": "axi_dma", "workload_type": "protocol_bridge",
+      "description": "AXI DMA scatter-gather S2MM writes independent capture buffers through a PS HP port.",
+      "interfaces": [
+        {"name": "control", "protocol": "AXI4-Lite", "direction": "in"},
+        {"name": "samples", "protocol": "AXI4-Stream", "direction": "in", "width_bits": 32, "clock_mhz": 100},
+        {"name": "data", "protocol": "AXI4", "direction": "out"},
+        {"name": "descriptors", "protocol": "AXI4", "direction": "out"},
+        {"name": "s2mm_irq", "protocol": "interrupt", "direction": "out"}
+      ],
+      "parameters": {"channel": "S2MM", "scatter_gather": true, "mm2s": false, "hardware_cache_coherent": false}
+    }
+  ],
+  "functional_contracts": {
+    "connections": [
+      {"source": "processing_system.control", "destination": "capture_core.control", "protocol": "AXI4-Lite", "purpose": "Program and monitor the capture peripheral.", "required": true},
+      {"source": "processing_system.control", "destination": "axi_dma.control", "protocol": "AXI4-Lite", "purpose": "Operate S2MM under Linux.", "required": true},
+      {"source": "capture_core.samples", "destination": "axi_dma.samples", "protocol": "AXI4-Stream", "purpose": "1056-byte frames, stable under backpressure, TLAST only on word 263.", "write_bandwidth_mb_s": 4.125, "required": true},
+      {"source": "axi_dma.data", "destination": "processing_system.high_performance", "protocol": "AXI4 via PS HP", "purpose": "Write received samples to DDR.", "write_bandwidth_mb_s": 4.125, "required": true},
+      {"source": "axi_dma.descriptors", "destination": "processing_system.high_performance", "protocol": "AXI4 via PS HP", "purpose": "Fetch and complete scatter-gather descriptors in DDR.", "required": true},
+      {"source": "processing_system.ethernet", "destination": "receiver_pc", "protocol": "Gigabit Ethernet", "purpose": "Live UDP and artifact transfer.", "required": true},
+      {"source": "processing_system.console", "destination": "console_pc", "protocol": "UART over CP2102GM", "purpose": "Board console at 115200 8N1.", "required": true}
+    ],
+    "control_reachability": [
+      {"master": "linux_apu", "target": "capture_core", "access": "read_write", "required": true},
+      {"master": "linux_apu", "target": "axi_dma", "access": "read_write", "required": true}
+    ],
+    "interrupts": [{"source": "axi_dma", "outputs": ["s2mm_irq"], "destination": "processing_system.fabric_irq", "allow_aggregation": true, "required": true}],
+    "memory_reachability": [
+      {"master": "axi_dma.data", "memory": "system_memory", "access": "write", "minimum_bandwidth_mb_s": 5, "required": true},
+      {"master": "axi_dma.descriptors", "memory": "system_memory", "access": "read_write", "required": true}
+    ],
+    "fixed_address_windows": [],
+    "visibility_policy": [],
+    "clock_reset": [
+      {"target": "capture_core", "clock_mhz": 100, "reset_polarity": "active_low", "synchronized": true, "required": true},
+      {"target": "axi_dma", "clock_mhz": 100, "reset_polarity": "active_low", "synchronized": true, "required": true}
+    ],
+    "software": [{"os": "linux", "visible_devices": ["capture_core", "axi_dma", "processing_system"], "device_tree_required": true, "requirements": ["Find capture MMIO, rx DMA phandle and S2MM IRQ in the current XSA-derived device tree.", "Submit DMA_DEV_TO_MEM receives before START. Read only completed mapped buffers and synchronize cancellation before reuse.", "Use PS GEM0, UART1 console and SD0 boot on the target board."]}]
+  },
+  "clock_domains": [],
+  "global_constraints": {"external_actors": ["receiver_pc", "console_pc"], "unresolved_requirements": []},
+  "power_budget_watts": null
+}

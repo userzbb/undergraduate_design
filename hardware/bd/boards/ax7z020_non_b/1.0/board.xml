@@ -1,0 +1,21 @@
+<?xml version='1.0' encoding='utf-8'?>
+<board schema_version="2.1" vendor="undergraduate.local" name="ax7z020_non_b" display_name="AX7Z020 non-B (net_test PS7)" url="https://www.alinx.com/" preset_file="preset.xml">
+  <file_version>1.0</file_version>
+  <components>
+    <component name="part0" display_name="Zynq-7020" type="fpga" part_name="xc7z020clg400-2" pin_map_file="part0_pins.xml" vendor="xilinx">
+      <interfaces>
+        <interface name="ps7_fixedio" mode="master" type="xilinx.com:display_processing_system7:fixedio_rtl:1.0" of_component="ps7_fixedio" preset_proc="ps7_preset">
+          <preferred_ips>
+            <preferred_ip vendor="xilinx.com" library="ip" name="processing_system7" order="0" />
+          </preferred_ips>
+        </interface>
+      </interfaces>
+    </component>
+    <component name="ps7_fixedio" display_name="PS7 FIXED_IO" type="chip" sub_type="fixed_io" major_group="" />
+  </components>
+  <jtag_chains>
+    <jtag_chain name="chain1">
+      <position name="0" component="part0" />
+    </jtag_chain>
+  </jtag_chains>
+</board>
