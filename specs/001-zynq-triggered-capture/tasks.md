@@ -21,7 +21,7 @@
 - [ ] T007 实现 `linux/driver/zcap.c` 的 DMA 接收、缓冲所有权、停止和阻塞读，覆盖 `data-model.md` 的 `采集会话.state`、`采集会话.reason`、`采集会话.counters` 与 DMA 缓冲状态。FR-002/003。
 - [ ] T008 在 `linux/image/` 按 2026.2 XSA/SDT 生成 EDF 设备树与机器配置，加入 DMA 客户端，交付可启动镜像及版本记录。依赖 T005/T007/T010。
 - [x] T009 [P] 实现 `host/zcap_host.py` 的编解码、直播预览、索引核对、重复/乱序/缺失统计和终态结算。对应 `data-model.md` 的 `采集会话.session_id`、`样本块.frame_seq` 和 `样本块.first_sample`。FR-002/003。
-- [ ] T010 实现 `linux/app/zcap.c` 的会话控制、起停、UDP 和终态统计。对应 `data-model.md` 的 `采集会话.session_id`、`采集会话.state`、`采集会话.reason`、`采集会话.counters`。FR-002/003。
+- [x] T010 实现 `linux/app/zcap.c` 的会话控制、起停、UDP 和终态统计。对应 `data-model.md` 的 `采集会话.session_id`、`采集会话.state`、`采集会话.reason`、`采集会话.counters`。FR-002/003。ARM 交叉编译和主机侧校验通过，实板 UDP 实测待执行。
 - [ ] T011 运行 `scripts/acceptance.ps1` 的基础采集和停止重开，归档 `artifacts/us1/`。依赖 T006/T008/T009/T010。SC-001。
 
 ## Phase 4 — US2 前后触发窗口（P2）
@@ -29,7 +29,7 @@
 **Independent test** 用确定性脉冲验证块首、末及零窗口边界，完整记录逐样一致。
 
 - [x] T012 [P] 在 `linux/app/zcap_window.c` 实现单事件窗口与提前停止、取消和缺口判定。对应 `data-model.md` 的 `触发记录.pre`、`触发记录.post`、`触发记录.trigger_index`。FR-004/005/006。
-- [ ] T013 在 `linux/app/zcap.c` 集成阈值参数、超时和原子事件提交，更新板端终态原因及文件。依赖 T010/T012。FR-004/005/006。
+- [x] T013 在 `linux/app/zcap.c` 集成阈值参数、超时和原子事件提交，更新板端终态原因及文件。依赖 T010/T012。FR-004/005/006。ARM 交叉编译和窗口单元测试通过，实板事件实测待执行。
 - [ ] T014 在 `host/zcap_host.py` 增加事件文件校验及绘制，运行 `scripts/acceptance.ps1` 的默认窗口和异常边界，保存 `artifacts/us2/`。依赖 T009/T013。SC-002。
 
 ## Phase 5 — US3 性能与恢复（P3）

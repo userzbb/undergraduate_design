@@ -9,6 +9,58 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+
+function Test-TriggerEvidence([string]$Directory) {
+    foreach ($index in 2047, 2048) {
+        & $Python -m host.zcap_host event --dir (Join-Path $Directory "event-$index") --expect-pulse-index $index
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    }
+}
+
+function Test-RecoveryEvidence([string]$Directory) {
+    $overrun = Get-Content -LiteralPath (Join-Path $Directory 'overrun/status.json') -Raw | ConvertFrom-Json
+    $drop = Get-Content -LiteralPath (Join-Path $Directory 'network/compare.json') -Raw | ConvertFrom-Json
+    $recovery = Get-Content -LiteralPath (Join-Path $Directory 'recovery.json') -Raw | ConvertFrom-Json
+    if ($overrun.reason -ne 'capture_error' -or [long]$overrun.capture_errors -lt 1 -or
+        $drop.missing_frames -lt 1 -or $drop.capture_errors -ne 0 -or $drop.tx_errors -ne 0 -or
+        $null -eq $recovery.elapsed_seconds -or $recovery.elapsed_seconds -lt 0 -or $recovery.elapsed_seconds -gt 5) {
+        throw 'Fault classification or recovery time failed SC-003.'
+    }
+    Write-Output 'PASS SC-003: overrun, transport loss, and measured restart.'
+}
+
+function Test-OfflineScriptBranches {
+    $directory = Join-Path ([System.IO.Path]::GetTempPath()) ('zcap-accept-' + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path (Join-Path $directory 'overrun'), (Join-Path $directory 'network') | Out-Null
+    try {
+        foreach ($index in 2047, 2048) {
+            $eventDir = Join-Path $directory "event-$index"
+            New-Item -ItemType Directory -Path $eventDir | Out-Null
+            [ordered]@{
+                schema = 'zcap-status-v1'; state = 'terminal'; reason = 'complete'; mode = 'pulse';
+                session_id = '1';
+                event = [ordered]@{
+                    first_sample = [string]($index - 1); trigger_index = [string]$index; pre = 1; post = 1
+                }
+            } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $eventDir 'status.json') -Encoding utf8
+            [System.IO.File]::WriteAllBytes(
+                (Join-Path $eventDir 'capture.bin'),
+                [byte[]](0x00, 0xFC, 0x00, 0x00, 0x00, 0x04, 0x01, 0x00, 0x00, 0xFC, 0x00, 0x00)
+            )
+        }
+        [ordered]@{ reason = 'capture_error'; capture_errors = '1' } |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'overrun/status.json') -Encoding utf8
+        [ordered]@{ missing_frames = 2; capture_errors = 0; tx_errors = 0 } |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'network/compare.json') -Encoding utf8
+        [ordered]@{ elapsed_seconds = 1.2 } |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'recovery.json') -Encoding utf8
+        Test-TriggerEvidence $directory
+        Test-RecoveryEvidence $directory
+    } finally {
+        if (Test-Path -LiteralPath $directory) { Remove-Item -Recurse -Force -LiteralPath $directory }
+    }
+}
+
 Push-Location $root
 try {
     if ($Mode -eq 'offline') {
@@ -19,29 +71,20 @@ try {
             & gcc -std=c11 -Wall -Wextra -Werror -Ilinux/app tests/test_window.c linux/app/zcap_window.c -o $target
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             & $target
-            exit $LASTEXITCODE
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
         } finally {
             if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target }
         }
+        Test-OfflineScriptBranches
+        exit 0
     }
     if (-not $Evidence) { throw 'Pass -Evidence with the local directory containing the collected board and receiver reports.' }
     if ($Mode -eq 'trigger') {
-        foreach ($index in 2047, 2048) {
-            & $Python -m host.zcap_host event --dir (Join-Path $Evidence "event-$index") --expect-pulse-index $index
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        }
+        Test-TriggerEvidence $Evidence
         exit 0
     }
     if ($Mode -eq 'recovery') {
-        $overrun = Get-Content -LiteralPath (Join-Path $Evidence 'overrun/status.json') -Raw | ConvertFrom-Json
-        $drop = Get-Content -LiteralPath (Join-Path $Evidence 'network/compare.json') -Raw | ConvertFrom-Json
-        $recovery = Get-Content -LiteralPath (Join-Path $Evidence 'recovery.json') -Raw | ConvertFrom-Json
-        if ($overrun.reason -ne 'capture_error' -or [long]$overrun.capture_errors -lt 1 -or
-            $drop.missing_frames -lt 1 -or $drop.capture_errors -ne 0 -or $drop.tx_errors -ne 0 -or
-            $null -eq $recovery.elapsed_seconds -or $recovery.elapsed_seconds -lt 0 -or $recovery.elapsed_seconds -gt 5) {
-            throw 'Fault classification or recovery time failed SC-003.'
-        }
-        Write-Output 'PASS SC-003: overrun, transport loss, and measured restart.'
+        Test-RecoveryEvidence $Evidence
         exit 0
     }
     $comparison = Join-Path $Evidence 'compare.json'

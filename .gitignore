@@ -22,6 +22,8 @@ BOOT.BIN
 boot.bin
 /vivado_featurestore.json
 hs_err_pid*
+# Spec Kit CLI catalog cache.
+/.specify/workflows/.cache/
 *.jou
 *.str
 *.o

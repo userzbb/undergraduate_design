@@ -1,0 +1,206 @@
+# AX7Z020 数字采集与触发记录系统
+
+基于 **ALINX AX7Z020 非 B 版（AC7Z020，`xc7z020clg400-2`）** 的 Zynq-7000 嵌入式 Linux 数据采集与触发记录系统。
+
+系统在 PL 内产生确定性的数字测试信号，通过 AXI DMA S2MM 写入板载 DDR；Linux 驱动把 DMA 缓冲交接给用户态，板端程序完成连续采集、阈值触发前后窗口记录和 UDP 直播，电脑端负责校验数据、结算缺失并绘图。整个项目按 Spec Kit 的 Spec-Driven Development（SDD）流程维护。
+
+## 当前状态
+
+已完成并离线验证：
+
+- PL 采集核、RTL 自检仿真、Vivado 2026.2 块设计、综合、布局布线、bitstream 和 XSA。
+- 100 MHz 时序通过：WNS `+2.014 ns`、WHS `+0.036 ns`，未约束内部端点为 0。
+- 从仓库源码可重建 Vivado 工程：`verify_rebuild: PASS`，重建 `zcap.bd` 与基线逐字节一致。
+- Linux DMAengine 驱动、板端应用、设备树片段、Yocto layer 源码及 ARM 交叉编译。
+- 主机接收程序、触发窗口 C 测试、Python 单元测试和验收入口脚本。
+- Git 管理和远程仓库交付；生成物、日志和镜像不纳入 Git。
+
+需要实板的项目当前未执行：
+
+- MicroSD 启动、串口登录和网口连通。
+- 实际 DMA 连续采集、跨 DMA 块触发、故障注入和恢复。
+- 至少 60 秒持续采集及 1 MS/s 吞吐、CPU 占用实测。
+
+详细证据和限制见 [verification.md](artifacts/verification.md) 与 [environment.md](artifacts/environment.md)。
+
+## 系统架构
+
+```text
+PL: zcap_core (100 MHz, 1 MS/s)
+  ramp/pulse 源 -> 256 样本分帧 (1,056 B) -> AXI4-Stream
+        |                                      |
+        |  AXI4-Lite MMIO                      v
+        +-----------------------> AXI DMA S2MM Scatter-Gather
+                                               |
+PS7 M_AXI_GP0 ---- 控制寄存器                   v
+PS7 S_AXI_HP0 <---- DDR -> Linux /dev/zcap0 -> zcap 应用
+                                               |  UDP 直播
+                                               v
+                                      host/zcap_host.py
+```
+
+关键参数：
+
+| 项目 | 值 |
+|---|---|
+| 器件 | `xc7z020clg400-2`，AX7Z020 非 B 版 |
+| PL 时钟 | 100 MHz（PS FCLK0） |
+| 采样率 | 1 MS/s |
+| 每帧样本数 | 256，样本格式 `s16 value + u16 flags` |
+| 帧长 | 1,056 字节（32 字节头 + 256 × 4 字节样本） |
+| 采集核 AXI-Lite 基址 | `0x4000_0000` |
+| AXI DMA AXI-Lite 基址 | `0x4040_0000` |
+| DMA 接收 | AXI DMA S2MM Scatter-Gather，DMA specifier `1` |
+| 中断 | S2MM 完成中断接 PS7 `IRQ_F2P` |
+| 控制台 | UART1，MIO48/49，115200 8N1 |
+| 网口 | PS GEM0，RGMII，板载 KSZ9031RNX，MDIO 地址 3 |
+| 设备树节点 | `compatible = "ax7z020,zcap-1.0"`，`dma-names = "rx"` |
+
+## 文档
+
+- [选题汇报](docs/选题汇报.md)：课题背景、目标、系统方案、当前基础和预期成果。
+- [SDD 功能规格](specs/001-zynq-triggered-capture/spec.md)：需求、用户故事和成功标准。
+- [验收入口](specs/001-zynq-triggered-capture/quickstart.md)：板端与主机端命令。
+- [验证记录](artifacts/verification.md)：当前已有的验证证据和限制。
+
+## 仓库结构
+
+```text
+hardware/
+  rtl/                 PL 采集核和 IP 封装顶层
+  sim/                 RTL 自检 testbench
+  bd/                  Vivado 重建脚本、块设计 Tcl 和 AX7Z020 板卡预设
+linux/
+  driver/              DMAengine 平台驱动、UAPI 和 Makefile
+  app/                 板端采集、触发窗口、UDP 与终态报告程序
+  image/               EDF 设备树片段和 meta-zcap Yocto layer
+host/                  电脑端 UDP 接收、比较、事件校验和绘图
+scripts/               离线/板端验收入口与 RTL 仿真入口
+tests/                 主机 Python 测试和 C 窗口测试
+specs/
+  001-zynq-triggered-capture/
+                       SDD 功能规格、计划、数据模型、接口、任务和 quickstart
+docs/                  项目说明与汇报文档
+artifacts/             环境、验证记录和实验证据说明
+.specify/, .omp/       Spec Kit 工作流、模板和 OMP 命令
+```
+
+## 构建环境
+
+| 部分 | 要求 |
+|---|---|
+| 硬件工程 | Windows/Linux + Vivado 2026.2（已使用 2026.2 验证） |
+| SDT 与 Linux 镜像 | AMD EDF 2026.2 / Yocto，已验证 Ubuntu 24.04 LTS；Ubuntu 26.04 LTS 可先做兼容性预检 |
+| 板端交叉编译 | ARM Linux 交叉编译器；已使用 `xilinx_v2026.2` 内核树 |
+| 主机程序 | Python 3.11+，可用 `matplotlib` 绘图（可选） |
+| 本地测试 | Python `unittest`、PowerShell 7、gcc（窗口测试） |
+
+Linux 构建主机建议至少 16 GB 内存、50–80 GB 可用磁盘。最小安装版 Ubuntu 24.04 LTS 足够，只需要安装 Yocto 主机依赖（见 [environment.md](artifacts/environment.md) 和 quickstart）。若使用更新的 Ubuntu 26.04 LTS，先运行 `bitbake -p` 和 `run_edf_build.sh --env-check` 做主机兼容性预检。
+
+## 快速开始
+
+### 1. 重建 Vivado 工程
+
+Vivado 2026.2 下执行：
+
+```powershell
+vivado -mode batch -source hardware/bd/rebuild.tcl
+```
+
+需要带 bitstream 的 XSA 时：
+
+```powershell
+vivado -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream
+```
+
+主要输出位于 `build/vivado/`；带 bitstream 的 XSA 为 `build/vivado/zcap_routed.xsa`。当前工程已生成并通过 `verify_rebuild: PASS`，但生成物不纳入 Git。
+
+### 2. RTL 仿真
+
+使用仓库内 testbench 和 Vivado XSim 2026.2：
+
+```powershell
+python scripts/simulate.py `
+  --vivado-bin <Vivado安装目录>/bin `
+  --ross <vivado-simulate-rtl技能目录>
+```
+
+历史离线运行结果为 `TEST_PASS`，详见 [verification.md](artifacts/verification.md)。
+
+### 3. 离线测试
+
+```powershell
+pwsh -File scripts/acceptance.ps1 -Mode offline
+```
+
+该命令运行：
+
+- `tests/test_host.py`：UDP 帧解码、乱序/重复/缺失统计、事件文件校验和本地回环；
+- `tests/test_window.c`：2047/2048 跨 DMA 块边界、零窗口、历史不足和窗口缺口。
+
+### 4. Linux 镜像
+
+使用 AMD EDF 2026.2 源码环境：
+
+1. 用 SDTGen 从带 bitstream 的 XSA 生成 SDT，并加入 `linux/image/zcap-system.dtsi` 设备树片段。
+2. 用 `gen-machine-conf` 生成 `zynq-ax7z020-zcap` 机器配置。
+3. 在 `meta-zcap` layer 中启用板端程序和内核模块，构建：
+
+```bash
+MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
+MACHINE=amd-cortexa9thf-neon-common bitbake edf-linux-disk-image
+```
+
+具体机器配置和当前构建环境见 [artifacts/environment.md](artifacts/environment.md) 与 [specs/001-zynq-triggered-capture/quickstart.md](specs/001-zynq-triggered-capture/quickstart.md)。
+
+### 5. 上板验收（有板时）
+
+按 [quickstart.md](specs/001-zynq-triggered-capture/quickstart.md) 执行：
+
+- 连续采集 1,048,576 个样本并逐样校验；
+- 在样本索引 2,047 和 2,048 处触发，保存前后窗口；
+- 注入板端过载和接收中断，核对故障分类及 5 秒内恢复；
+- 连续运行至少 60 秒，归档吞吐、CPU 和计数证据到 `artifacts/us1/`、`artifacts/us2/`、`artifacts/us3/`。
+
+当前没有实板，因此上述步骤尚未产生板端实测数据。
+
+## Spec Kit SDD 流程
+
+项目使用 Spec Kit 1.5.0 原生 OMP 集成，流程为：
+
+```text
+/speckit.constitution
+        ↓
+/speckit.specify -> /speckit.clarify -> /speckit.plan
+        ↓                                  ↓
+/speckit.checklist -> /speckit.tasks -> /speckit.implement
+        ↓                                  ↓
+/speckit.converge                      /speckit.thesis（最后一步）
+```
+
+工作流定义在 [.specify/workflows/speckit/workflow.yml](.specify/workflows/speckit/workflow.yml)，当前包含：
+
+1. `specify`
+2. `review-spec` 人工确认门
+3. `plan`
+4. `review-plan` 人工确认门
+5. `tasks`
+6. `implement`
+7. `review-implementation` 人工确认门：确认实现、验证和上板数据齐备
+8. `thesis`：从已完成实现和真实证据撰写毕业论文
+
+### 毕业论文阶段
+
+`.omp/commands/speckit.thesis.md` 是最后一步的专用命令。它不会提前生成论文内容，而是强制检查：
+
+- `tasks.md` 中是否还有未完成任务；
+- `artifacts/us1/`、`artifacts/us2/`、`artifacts/us3/`、XSA、Linux 镜像和实测证据是否齐备；
+- 每个功能需求和成功标准是否能追溯到源文件或实验记录。
+
+任一条件缺失时，命令会停止并列出缺失项，不会编造测试数据、图表或结论。所有离线实现和实板数据完成后，再执行 `/speckit.thesis` 生成 `thesis/` 草稿和证据索引。
+
+## 许可与归属
+
+- 板卡事实来自 [AX7Z020 板级技能](.agents/skills/ax7z020/SKILL.md)。
+- Vivado 工程、RTL、Linux 驱动、板端程序和主机软件为本项目源码。
+- 原始 ALINX 工程和第三方工具仅作为构建依据，未将二进制文件提交到仓库。
