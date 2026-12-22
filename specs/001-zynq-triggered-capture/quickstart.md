@@ -111,6 +111,8 @@ EOF
 )
 ```
 
+若直接运行 `bitbake -p` 已通过，但 `gen-machine-conf` 构建原生工具时仍在 `bb.utils.disable_network` 写入 `uid_map` 失败，先确认内核日志有对应的 AppArmor 拒绝记录。确认本构建目录空闲后运行 `bitbake -m` 关闭旧的 BitBake 服务，再用 `aa-exec -p zcap-edf-bitbake -- gen-machine-conf ...` 执行原来的机器生成命令，使它启动的 BitBake 服务和 worker 使用上面的规则。
+
 ### 镜像与板端启动
 
 在 Windows 使用 SDTGen 2026.2 从带 bitstream 的 XSA 生成 SDT，纳入 `linux/image/zcap-system.dtsi`。将 SDT 和仓库内的 Linux 源码传到 Ubuntu，在 EDF 环境生成板卡机器配置。用板卡机器构建启动产物，用 Cortex-A9 通用机器构建根文件系统。登记镜像、内核、XSA、工具版本和 PS7 板级配置来源。 [镜像构建目标](../../README.md#4-linux-镜像)

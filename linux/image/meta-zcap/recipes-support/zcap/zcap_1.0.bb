@@ -1,5 +1,6 @@
 SUMMARY = "AX7Z020 trigger capture and UDP session tool"
 LICENSE = "CLOSED"
+RDEPENDS:${PN} += "zcap-module"
 FILESEXTRAPATHS:prepend := "${THISDIR}/../../../../app:${THISDIR}/../../../../driver:"
 SRC_URI = "file://zcap.c;subdir=app file://zcap_window.c;subdir=app \
            file://zcap_window.h;subdir=app file://zcap_uapi.h;subdir=driver"

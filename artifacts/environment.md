@@ -14,6 +14,6 @@
 - BitBake 版本为 `2.18.0`。实际 `TMPDIR` 为 `sources/build/tmp`，所在文件系统是本地 ext4。`NATIVELSBSTRING` 为 `ubuntu-24.04`，已列入本次 EDF 的 `SANITY_TESTED_DISTROS`。
 - `gen-machine-conf` 来自 `sources/sources/meta-xilinx/meta-xilinx-core/gen-machine-conf/`。`bitbake-layers show-layers` 返回 `meta-xilinx-core`、`meta-xilinx-standalone` 和 `meta-xilinx-standalone-sdt`。
 - 首次解析被 AppArmor 的用户命名空间限制拦截。Ubuntu 虚拟机已加载 `/etc/apparmor.d/zcap-edf-bitbake`，仅对这份检出的 BitBake 授予 `userns`。复查系统级限制为 `1`，随后解析通过。日志保存于 EDF 根目录的 `sync.log`、`parse.log` 和 `layers.log`。
-- 新机的板卡机器配置、内核模块链接和镜像构建仍由 T008、T020 验证。
+- 新机的板卡机器配置及 Linux 域设备树已生成。`gen-machine-conf` 启动原生工具构建时通过 `aa-exec -p zcap-edf-bitbake` 使用上述规则。内核模块链接及镜像验收见 T008、T020。
 
 板卡来源的 SHA-256 为 `net_test.xpr` 的 `043f9bdc7131caa1d095f531eaa3316958cf393e2b8cb9226402f542b3156f76` 和 PS7 `.xci` 的 `a35b77b70538e0873408efb1115f19fd0909aa426d046d18efa5f6d3db55b0df`。

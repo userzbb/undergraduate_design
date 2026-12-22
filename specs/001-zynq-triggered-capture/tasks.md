@@ -75,5 +75,5 @@
 ## Phase 7: Convergence
 
 - [x] T019 由非 B 版 AX7Z020 原厂工程生成专用 board files，关闭 Ross `ASK(board)`。块设计七个阶段及 XSA 导出检查通过，关联 T005、FR-001/002。
-- [ ] T020 基于 T019 的 XSA 完成 SDT、EDF 机器、DT 标签核对、驱动模块链接和启动镜像验证，关联 T008、FR-002/003（partial）。
+- [x] T020 基于 T019 的 XSA 完成 SDT、EDF 机器、DT 标签核对、驱动模块链接和启动镜像验证，关联 T008、FR-002/003。已在 `miku@192.168.159.150` 上完成：`packagegroup-boot-artifacts` 产出 `boot.bin`，`edf-linux-disk-image` 产出 `.wic`/`.wic.xz` 及 `zcap`、`zcap-module` 包，根文件系统内含 `/usr/bin/zcap` 与 `zcap.ko`。实板启动验证仍归 T021。
 - [ ] T021 用实板跑完连续采集、跨块触发、故障注入和至少 60 秒性能验收，保存 `artifacts/us1/`、`artifacts/us2/`、`artifacts/us3/`，关联 SC-001/002/003/004（partial）。

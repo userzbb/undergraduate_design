@@ -14,8 +14,10 @@
 | 板级集成 | 原厂 PS7 预设 108 项读回一致。Ross 七阶段回放及独立交付工程通过，最终契约检查为 `PASS`。 | [板卡定义](../hardware/bd/boards/ax7z020_non_b/1.0/board.xml) · [预设](../hardware/bd/boards/ax7z020_non_b/1.0/preset.xml) |
 | 整机实现 | `xc7z020clg400-2` 布局布线、bitstream 和带 bitstream 的 XSA 导出通过。100 MHz 下 WNS +2.014 ns、WHS +0.036 ns，未约束的内部端点为 0。DRC 报告 AXI DMA 内部 BRAM 的一条 `REQP-181` advisory。XSA 中的 `.bit` 与实现产物逐字节一致。 | `build/release/zcap_routed.xsa`、`build/vivado_zcap/zcap.runs/impl_1/`（本地生成） |
 | SDT | SDTGen 2026.2 从带 bitstream 的 XSA 生成系统树，`dtc` 编译通过。核对了 UART1 `115200n8`、GEM0 的 `rgmii-id` 和 PHY 3，以及 `capture_core` 引用 S2MM 通道 1。`dtc` 报告生成树中的节点命名和地址属性警告。 | [设备树片段](../linux/image/zcap-system.dtsi) |
+| EDF 机器配置 | 原生 Ubuntu 上从同一份 SDT 生成板卡配置，`DEFAULT_HW_BOOT_MODE = "5"`，封装输入的 bitstream 与 XSA 内的 bitstream 逐字节一致。用 `dtc` 编译 Linux 域设备树，再用 `fdtget` 核对采集寄存器 `0x40000000/4 KiB`、DMA 寄存器 `0x40400000/64 KiB`、S2MM 通道 1 与 IRQ 29、UART1 和 GEM0 PHY 地址 3。 | `gen-machine-retry.log`、`cortexa9-linux-validated.dtb`（Ubuntu EDF 根目录） |
+| EDF 镜像依赖 | `packagegroup-boot-artifacts` 和 `edf-linux-disk-image` 的 `--no-setscene -n` 预检通过。启动依赖包含 FSBL、U-Boot、设备树和 `xilinx-bootbin`。将 `zcap-module` 声明为 `zcap` 的运行时依赖后，重新生成的根文件系统依赖图包含两个配方。 | `board-plan.log`、`rootfs-plan.log`、`edf-linux-disk-image.pn-buildlist`（Ubuntu EDF 根目录） |
 | EDF 镜像构建 | 在 `miku@192.168.159.150` 上完成。`packagegroup-boot-artifacts`（板卡机器）部署了 `boot.bin`，清单含 FSBL、bitstream、U-Boot 和设备树。`edf-linux-disk-image`（`amd-cortexa9thf-neon-common`）部署了 4.1 GiB `.wic`、136 MiB `.wic.xz` 与 `.wic.qemu-sd`，版本文件为 EDF `26.11+release-63046773`。根文件系统含 `/usr/bin/zcap`、`zcap.ko` 和 `modules-load.d/zcap.conf`，部署目录有 `zcap` 与 `zcap-module` RPM。两次构建的所有任务均成功，但 BitBake 因 sstate 镜像缺少个别 `.siginfo` 文件而以非零码退出（启动产物 1 条、根文件系统 2 条），属镜像源缺文件，非配方失败。 | `board-build.log`、`rootfs-build.log`（Ubuntu EDF 根目录） |
 
-构建产物和日志由本地构建生成，未纳入 Git。Linux 驱动已获得 ARM 对象编译证据；内核模块链接、Linux 实板启动及 1 MS/s 实测仍需单独验证。
+构建产物和日志由本地构建生成，未纳入 Git。Linux 驱动已获得 ARM 对象编译证据，内核模块已链接进 `.wic` 根文件系统；Linux 实板启动及 1 MS/s 实测仍需单独验证。
 
 SDD 流程在实现前检查原生 Ubuntu EDF 环境。最后的 `speckit.thesis` 阶段要求实现任务、镜像和板端实测证据齐全后才允许写入 `thesis/`。

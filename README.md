@@ -145,7 +145,7 @@ pwsh -File scripts/acceptance.ps1 -Mode offline
 
 1. 用 SDTGen 从带 bitstream 的 XSA 生成 SDT，并加入 `linux/image/zcap-system.dtsi` 设备树片段。
 2. 用 `gen-machine-conf` 生成 `zynq-ax7z020-zcap` 机器配置。
-3. 在 `meta-zcap` layer 中启用板端程序和内核模块，构建：
+3. 将 `linux/image/meta-zcap` 加入 `BBLAYERS`。在 EDF 的 `conf/local.conf` 中加入 `IMAGE_INSTALL:append:amd-cortexa9thf-neon-common = " zcap"`。`zcap` 配方依赖 `zcap-module`，镜像会一并安装采集驱动。按顺序构建以下两个目标。
 
 ```bash
 MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
