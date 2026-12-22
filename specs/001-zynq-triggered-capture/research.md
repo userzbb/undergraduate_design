@@ -2,7 +2,7 @@
 
 ## 板卡、工具和启动
 
-**决定** 以 AMD 2026.2 为硬件和 EDF Linux 工具基线。优先验证板卡专用 DDR、UART1 和 GEM0，再并入 PL DMA。SD 用于常规启动。Windows 运行 Vivado，Ubuntu 24.04 容器构建 EDF。 [板卡资料](../../.agents/skills/ax7z020/references/board.md) · [AMD Yocto manifests](https://github.com/Xilinx/yocto-manifests)
+**决定** 以 AMD 2026.2 为硬件和 EDF Linux 工具基线。优先验证板卡专用 DDR、UART1 和 GEM0，再并入 PL DMA。SD 用于常规启动。Windows 运行 Vivado，Ubuntu 24.04 LTS 虚拟机原生构建 EDF。 [板卡资料](../../.agents/skills/ax7z020/references/board.md) · [AMD Yocto manifests](https://github.com/Xilinx/yocto-manifests)
 
 **理由** 让硬件导出、内核设备树和镜像共享同一套硬件描述。厂商署名的 2023.1 以太网例程明确选 `xc7z020clg400-2`，FCLK0 100 MHz、UART1 MIO48/49、GEM0 MIO16–27、MDIO MIO52/53、SDIO0 MIO40–45。它使用 PS7 DDR 模板 `MT41J256M16 RE-125`，板级资料记录的实物为 `MT41K256M16TW-107`。这份 Tcl 是下一步核对 PS7 参数的依据，目标板的载板版本和 PHY 仍按非 B 版资料核对。 [厂商署名例程镜像](https://github.com/dkargus/AX7Z020_2023.1/blob/5d388db3e47664bd90e8c4eac1a564affa33fd2b/course_s1_fpga/08_net_test/Vivado/auto_create_project/ps_config.tcl)
 

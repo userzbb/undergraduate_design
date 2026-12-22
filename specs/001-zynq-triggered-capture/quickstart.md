@@ -13,7 +13,76 @@ vivado -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream
 
 ## 1. 环境与启动
 
-用 2026.2 对应工具导出 XSA 并构建同版本 EDF 镜像。登记镜像、内核、XSA、工具版本和 PS7 板级配置来源。板端经 Mini USB 串口观察 Linux，执行 `uname -a`、`ip -br addr`，电脑 `ping <board-ip>`。直连示例使用板 `192.168.7.2/24`、电脑 `192.168.7.1/24`。 [板卡资料](../../.agents/skills/ax7z020/references/board.md)
+### Ubuntu 构建主机预检
+
+在全新的 Ubuntu 24.04 LTS 虚拟机安装主机依赖。以下命令在 Ubuntu 的 Bash 中执行。
+
+```bash
+sudo apt-get update
+sudo apt-get install --no-install-recommends \
+  build-essential ca-certificates chrpath cpio curl debianutils diffstat \
+  device-tree-compiler file gawk git iproute2 libegl1 locales lz4 openssh-client \
+  python3 python3-git python3-jinja2 python3-pexpect python3-pip python3-subunit \
+  python3-yaml repo rsync socat texinfo tmux unzip util-linux wget xz-utils zstd
+sudo locale-gen en_US.UTF-8
+export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+
+edf_root="$HOME/Projects/ax7z020-edf-2026.2"
+mkdir -p "$edf_root/sources"
+cd "$edf_root/sources"
+repo init -u https://github.com/Xilinx/yocto-manifests -b rel-v2026.2 -m default-edf.xml
+repo sync -j"$(nproc)"
+```
+
+在干净的 Bash 中加载 EDF 环境。后续 `gen-machine-conf` 和 BitBake 命令沿用同一个已初始化的 shell，新会话需重新加载。
+
+```bash
+export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+edf_root="$HOME/Projects/ax7z020-edf-2026.2"
+source "$edf_root/sources/edf-init-build-env" "$edf_root/sources/build"
+command -v bitbake gen-machine-conf
+edf_tmpdir=$(bitbake-getvar --value TMPDIR) && (
+  set -e
+  test "${edf_tmpdir#/}" != "$edf_tmpdir"
+  edf_fs_path="$edf_tmpdir"
+  while [ ! -d "$edf_fs_path" ]; do edf_fs_path=$(dirname "$edf_fs_path"); done
+  findmnt -T "$edf_fs_path"
+  df -h "$edf_fs_path"
+)
+bitbake-getvar --value NATIVELSBSTRING
+bitbake-getvar --value SANITY_TESTED_DISTROS
+bitbake -p
+bitbake-layers show-layers
+```
+
+在 [环境记录](../../artifacts/environment.md) 登记初始化路径、实际 `TMPDIR`、文件系统与剩余容量、解析结果和 layers。确认 `TMPDIR` 位于 Linux 本地文件系统，且已加载 `meta-xilinx-core`、`meta-xilinx-standalone` 与 `meta-xilinx-standalone-sdt`。构建前按选定的 `MACHINE` 再检查 EDF 的 `--env-check` 资源报告。
+
+若 `bitbake -p` 报告 `User namespaces are not usable by BitBake`，并且 Ubuntu 内核日志确认是 AppArmor 拒绝，可为当前检出的 BitBake 加载专用规则。以下命令用于全新主机，路径来自同一个已初始化的 EDF shell。加载后重新运行解析与 layer 检查。 [Ubuntu 24.04 发布说明](https://discourse.ubuntu.com/t/ubuntu-24-04-lts-noble-numbat-release-notes/39890#unprivileged-user-namespace-restrictions) · [Yocto 邮件列表](https://lists.yoctoproject.org/g/poky/message/13608)
+
+```bash
+(
+  set -eu
+  bitbake_path=$(realpath "$(command -v bitbake)")
+  test -x "$bitbake_path"
+  profile_path=/etc/apparmor.d/zcap-edf-bitbake
+  sudo test ! -e "$profile_path"
+  sudo tee "$profile_path" >/dev/null <<EOF
+abi <abi/4.0>,
+include <tunables/global>
+
+profile zcap-edf-bitbake "$bitbake_path" flags=(unconfined) {
+  userns,
+}
+EOF
+  sudo apparmor_parser -a -T "$profile_path"
+)
+```
+
+### 镜像与板端启动
+
+在 Windows 使用 SDTGen 2026.2 从带 bitstream 的 XSA 生成 SDT，纳入 `linux/image/zcap-system.dtsi`。将 SDT 和仓库内的 Linux 源码传到 Ubuntu，在 EDF 环境生成板卡机器配置。用板卡机器构建启动产物，用 Cortex-A9 通用机器构建根文件系统。登记镜像、内核、XSA、工具版本和 PS7 板级配置来源。 [镜像构建目标](../../README.md#4-linux-镜像)
+
+板端经 Mini USB 串口观察 Linux，执行 `uname -a`、`ip -br addr`，电脑 `ping <board-ip>`。直连示例使用板 `192.168.7.2/24`、电脑 `192.168.7.1/24`。 [板卡资料](../../.agents/skills/ax7z020/references/board.md)
 
 ## 2. 连续采集 SC-001
 

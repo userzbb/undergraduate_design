@@ -90,12 +90,12 @@ artifacts/             环境、验证记录和实验证据说明
 | 部分 | 要求 |
 |---|---|
 | 硬件工程 | Windows/Linux + Vivado 2026.2（已使用 2026.2 验证） |
-| SDT 与 Linux 镜像 | AMD EDF 2026.2 / Yocto，已验证 Ubuntu 24.04 LTS；Ubuntu 26.04 LTS 可先做兼容性预检 |
+| SDT 与 Linux 镜像 | Windows 上运行 SDTGen 2026.2，Ubuntu 24.04 LTS 虚拟机原生运行 AMD EDF 2026.2 / Yocto |
 | 板端交叉编译 | ARM Linux 交叉编译器；已使用 `xilinx_v2026.2` 内核树 |
 | 主机程序 | Python 3.11+，可用 `matplotlib` 绘图（可选） |
 | 本地测试 | Python `unittest`、PowerShell 7、gcc（窗口测试） |
 
-Linux 构建主机建议至少 16 GB 内存、50–80 GB 可用磁盘。最小安装版 Ubuntu 24.04 LTS 足够，只需要安装 Yocto 主机依赖（见 [environment.md](artifacts/environment.md) 和 quickstart）。若使用更新的 Ubuntu 26.04 LTS，先运行 `bitbake -p` 和 `run_edf_build.sh --env-check` 做主机兼容性预检。
+Ubuntu Server 最小安装即可。按验证指南安装主机依赖和同步 EDF，然后记录 BitBake 实际使用的本地文件系统、可用空间、元数据解析结果和 layers。 [Ubuntu 构建主机预检](specs/001-zynq-triggered-capture/quickstart.md#ubuntu-构建主机预检) · [当前环境](artifacts/environment.md)
 
 ## 快速开始
 
@@ -140,7 +140,7 @@ pwsh -File scripts/acceptance.ps1 -Mode offline
 
 ### 4. Linux 镜像
 
-使用 AMD EDF 2026.2 源码环境：
+完成 [Ubuntu 构建主机预检](specs/001-zynq-triggered-capture/quickstart.md#ubuntu-构建主机预检) 后，在已初始化的 AMD EDF 2026.2 环境生成机器配置并构建镜像。
 
 1. 用 SDTGen 从带 bitstream 的 XSA 生成 SDT，并加入 `linux/image/zcap-system.dtsi` 设备树片段。
 2. 用 `gen-machine-conf` 生成 `zynq-ax7z020-zcap` 机器配置。
@@ -173,9 +173,9 @@ MACHINE=amd-cortexa9thf-neon-common bitbake edf-linux-disk-image
         ↓
 /speckit.specify -> /speckit.clarify -> /speckit.plan
         ↓                                  ↓
-/speckit.checklist -> /speckit.tasks -> /speckit.implement
-        ↓                                  ↓
-/speckit.converge                      /speckit.thesis（最后一步）
+/speckit.checklist -> /speckit.tasks -> Ubuntu EDF 主机预检 -> /speckit.implement
+        ↓                                                        ↓
+/speckit.converge                                            /speckit.thesis（最后一步）
 ```
 
 工作流定义在 [.specify/workflows/speckit/workflow.yml](.specify/workflows/speckit/workflow.yml)，当前包含：
@@ -185,9 +185,10 @@ MACHINE=amd-cortexa9thf-neon-common bitbake edf-linux-disk-image
 3. `plan`
 4. `review-plan` 人工确认门
 5. `tasks`
-6. `implement`
-7. `review-implementation` 人工确认门：确认实现、验证和上板数据齐备
-8. `thesis`：从已完成实现和真实证据撰写毕业论文
+6. `review-linux-host` 确认 Ubuntu EDF 主机预检通过并已记录
+7. `implement`
+8. `review-implementation` 确认实现、验证和上板数据齐备
+9. `thesis` 根据已完成的实现和真实证据撰写毕业论文
 
 ### 毕业论文阶段
 

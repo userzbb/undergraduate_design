@@ -6,6 +6,7 @@
 
 - [x] T001 登记 2026.2 原生 Windows 构建入口、AX7Z020 PS7 DDR 来源、可用的 Linux 构建主机及板卡连接条件，记录在 `artifacts/environment.md`。
 - [x] T002 建立根目录 `.gitignore`，排除生成的 Vivado 工程、构建产物和 Python 缓存，保留源、使用证据和 Spec Kit 文件。
+- [x] T022 在 Ubuntu 24.04 LTS 虚拟机安装 EDF 主机依赖，初始化 `rel-v2026.2`，验证实际 `TMPDIR` 和磁盘空间、`bitbake -p`、EDF layers 与 `gen-machine-conf`，结果见 [环境记录](../../artifacts/environment.md)。T007 的内核模块验证及 T008/T020 的镜像构建依赖此项。
 
 ## Phase 2 — Foundational
 
@@ -47,12 +48,12 @@
 ## Dependencies & Execution Order
 
 - 基础任务在命令和接口锁定后开始。T003 和 T004 可分开实现，T006 根据同一契约准备独立的仿真激励。
-- T009 的电脑解码与主实现路径可并行。T005、T007、T010 均完成后交给 T008；T008 需要可用的 Linux 构建主机。T011 需要板卡与实际镜像。
+- T009 的电脑解码与主实现路径可并行。T005、T007、T010 和 Ubuntu 主机预检 T022 均完成后交给 T008。T011 需要板卡与实际镜像。
 - US2、US3 可先分别完成纯窗口、解码和验收脚本，再依赖已启动的 US1 链路完成上板测试。T018 汇总全部结果。
 
 ## Implementation Strategy
 
-先跑通连续采集，再加入触发记录和可重复测量。Windows 主机承担设计和原生测试，Linux 构建主机承担镜像和驱动构建，板卡承担启动和性能验收。
+先跑通连续采集，再加入触发记录和可重复测量。Windows 主机承担设计、SDT 导出和原生测试，Ubuntu 虚拟机承担镜像和驱动构建，板卡承担启动和性能验收。
 
 ## Requirement Traceability
 

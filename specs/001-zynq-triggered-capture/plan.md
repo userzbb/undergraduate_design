@@ -13,7 +13,7 @@ PL 在 100 MHz 时钟域产生数字测试样本、标记阈值上升沿并对�
 | 项目 | 计划 |
 |---|---|
 | 硬件 | AX7Z020 非 B 版、AC7Z020、`xc7z020clg400-2`，板载 DDR3、GEM0、UART1、MicroSD |
-| 工具 | 已确认 Windows x64 可运行 Vivado 2026.2。工程命令用 PowerShell 7，RTL 用原生 XSim，电脑软件用原生 Python 3.11+。AMD EDF 2026.2 镜像编译需另有兼容的 Linux 构建环境。 |
+| 工具 | Windows x64 运行 Vivado、XSim 和 SDTGen 2026.2，工程命令用 PowerShell 7，电脑软件用 Python 3.11+。Ubuntu 24.04 LTS 虚拟机原生运行 AMD EDF 2026.2 和 BitBake。 |
 | 语言 | SystemVerilog、可重放 Vivado 工程脚本、Linux 内核 C、板端 C11、电脑 Python 3.11+ |
 | 采集 | PS FCLK 100 MHz，按 100 分频采样使能，标称 1 MS/s。每 256 个样本组成一个固定块。 |
 | 性能目标 | 连续至少 60 秒，平均有效吞吐 ≥0.99 MS/s，收齐所有成功采集的样本；故障清除后恢复 ≤5 秒。 |
@@ -26,7 +26,7 @@ PL 在 100 MHz 时钟域产生数字测试样本、标记阈值上升沿并对�
 - [采集接口](contracts/capture.md) 明确流、控制、会话和文件边界；T005/T008 从当前导出核对设备树资源。
 - [数据模型](data-model.md) 定义采集缓冲区所有权、终止和重开顺序，T007/T016 验证故障。
 - RTL 仿真、主机测试、板端 DMA 和性能测量分别保留结果，只有相应层的测试能提供该层验收证据。
-- [验证指南](quickstart.md) 说明数据比对和实验环境的归档要求。
+- [验证指南](quickstart.md) 说明 Ubuntu 构建预检、数据比对和实验环境的归档要求。T022 完成后再执行 Linux 模块和镜像构建。
 
 ## Design
 
@@ -43,7 +43,7 @@ PL 在 100 MHz 时钟域产生数字测试样本、标记阈值上升沿并对�
 | 硬件契约 | `vivado-spec-generator` → [design_spec.json](hardware/design_spec.json) 与审计 |
 | Vivado | `vivado-ipi-assembler` 走新设计完整流程，`vivado-ip-configurator` 参与 IP 合法值和读回，`vivado-revision-control` 保留能重放的设计输入和 XSA 来源 |
 | RTL 验证 | `vivado-simulate-rtl` → XSim 自检输出 |
-| Linux | `esw-xsa-to-sdt` → `esw-yocto-source-setup` → `esw-gen-machine-conf` → `esw-yocto-build` |
+| Linux | `esw-yocto-source-setup` 在 Ubuntu 上完成主机预检，`esw-xsa-to-sdt` 在 Windows 上生成 SDT。将 SDT 传到 Ubuntu，用 `esw-gen-machine-conf` 生成机器配置，再用 `esw-yocto-build` 构建。 |
 | 上板 | 记录 SD 启动串口证据和板端验收；有兼容 JTAG 条件时用 `esw-jtag-boot` 做一次性诊断 |
 
 ## Project Structure
