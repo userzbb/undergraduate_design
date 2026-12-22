@@ -21,7 +21,7 @@ cd O:\undergraduate_design
 |---|---|---|
 | `build/vivado/`、`build/release/zcap_routed.xsa` | `vivado -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream` | `vivado-ipi-assembler`、`vivado-revision-control` |
 | `build/zcap-assembly.tcl` | 同上，由装配流程生成 | `vivado-ipi-assembler` |
-| `build/iprepo/`、`build/zcap_package_*` | 在 Vivado 中重新封装 IP | `vivado-ip-configurator` |
+| `build/iprepo/` | `vivado -mode batch -source hardware/bd/package_zcap.tcl`（临时工程 `build/zcap_package_<pid>/` 在结束时自动删除） | `vivado-ip-configurator` |
 | `build/board_files/` | 从原厂 PS7 工程提取板卡定义 | `vivado-ipi-assembler`（板级预设） |
 | `build/sdt-routed/` | `~/.agents/skills/esw-xsa-to-sdt/scripts/gen_sdt.sh build/release/zcap_routed.xsa --outdir build/sdt-routed --custom-dts linux/image/zcap-system.dtsi` | `esw-xsa-to-sdt` |
 | `build/xsim/` | `python scripts/simulate.py --vivado-bin <Vivado>/bin --ross <vivado-simulate-rtl技能目录>` | `vivado-simulate-rtl` |
@@ -37,4 +37,4 @@ cd O:\undergraduate_design
 
 - `build/board_files/`、`build/edf-tools/`、`build/iprepo/` 是重建输入或辅助脚本，保留。
 - `build/release/`、`build/xsim/`、`build/arm/` 是论文证据，保留。
-- `build/vivado*/`、SDT 导出、`zcap_package_*`、`zcap-assembly.tcl`、`test_window.exe` 都可以删除后按上表重建。
+- `build/vivado*/`、SDT 导出、`zcap-assembly.tcl`、`test_window.exe` 都可以删除后按上表重建。

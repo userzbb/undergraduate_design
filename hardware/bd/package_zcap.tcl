@@ -1,6 +1,7 @@
 set repo [file normalize [file join [file dirname [info script]] ../..]]
 set package_dir [file join $repo build iprepo zcap_core]
-create_project zcap_package [file join $repo build zcap_package_[pid]] -part xc7z020clg400-2
+set package_project [file join $repo build zcap_package_[pid]]
+create_project zcap_package $package_project -part xc7z020clg400-2
 set_property source_mgmt_mode All [current_project]
 add_files -norecurse [list [file join $repo hardware rtl zcap_core.sv] [file join $repo hardware rtl zcap_ip.v]]
 set_property top zcap_ip [current_fileset]
@@ -23,3 +24,4 @@ ipx::check_integrity $core
 ipx::save_core $core
 puts "ZCAP_IP_PACKAGED: [file join $package_dir component.xml]"
 close_project
+file delete -force $package_project
