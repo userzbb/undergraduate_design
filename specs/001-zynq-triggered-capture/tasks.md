@@ -19,8 +19,8 @@
 **Independent test** 对 1,048,576 个样本逐样比对，再验证会话能独立重开。
 
 - [x] T006 [P] 用 `hardware/sim/zcap_core_tb.sv` 验证两种确定性源、MMIO 和握手、帧尾、背压、复位与停止语义。FR-001/003。
-- [ ] T007 实现 `linux/driver/zcap.c` 的 DMA 接收、缓冲所有权、停止和阻塞读，覆盖 `data-model.md` 的 `采集会话.state`、`采集会话.reason`、`采集会话.counters` 与 DMA 缓冲状态。FR-002/003。
-- [ ] T008 在 `linux/image/` 按 2026.2 XSA/SDT 生成 EDF 设备树与机器配置，加入 DMA 客户端，交付可启动镜像及版本记录。依赖 T005/T007/T010。
+- [x] T007 实现 `linux/driver/zcap.c` 的 DMA 接收、缓冲所有权、停止和阻塞读，覆盖 `data-model.md` 的 `采集会话.state`、`采集会话.reason`、`采集会话.counters` 与 DMA 缓冲状态。FR-002/003。
+- [x] T008 在 `linux/image/` 按 2026.2 XSA/SDT 生成 EDF 设备树与机器配置，加入 DMA 客户端，交付可启动镜像及版本记录。依赖 T005/T007/T010。
 - [x] T009 [P] 实现 `host/zcap_host.py` 的编解码、直播预览、索引核对、重复/乱序/缺失统计和终态结算。对应 `data-model.md` 的 `采集会话.session_id`、`样本块.frame_seq` 和 `样本块.first_sample`。FR-002/003。
 - [x] T010 实现 `linux/app/zcap.c` 的会话控制、起停、UDP 和终态统计。对应 `data-model.md` 的 `采集会话.session_id`、`采集会话.state`、`采集会话.reason`、`采集会话.counters`。FR-002/003。ARM 交叉编译和主机侧校验通过，实板 UDP 实测待执行。
 - [ ] T011 运行 `scripts/acceptance.ps1` 的基础采集和停止重开，归档 `artifacts/us1/`。依赖 T006/T008/T009/T010。SC-001。
@@ -37,7 +37,7 @@
 
 **Independent test** 测链路和采集两条故障路径，并完成一次至少 60 秒的连续测量。
 
-- [ ] T015 在 `scripts/acceptance.ps1` 加入采集过载、接收缺失和重开计时，并核对终态计数归因。FR-007/SC-003。
+- [x] T015 在 `scripts/acceptance.ps1` 加入采集过载、接收缺失和重开计时，并核对终态计数归因。FR-007/SC-003。
 - [ ] T016 检查 `linux/driver/zcap.c` 的溢出终止与下一会话恢复，在板端用 `artifacts/us3/recovery.json` 保存实测。依赖 T007/T011/T015。FR-007/SC-003。
 - [ ] T017 在 `host/zcap_host.py` 和 `scripts/acceptance.ps1` 保存延时、CPU 占用、吞吐、接收结果及 60 秒实测配置，在 `artifacts/us3/` 验证是否达标。FR-008/SC-004。
 

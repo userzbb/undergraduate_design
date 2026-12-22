@@ -12,6 +12,7 @@
 - 100 MHz 时序通过：WNS `+2.014 ns`、WHS `+0.036 ns`，未约束内部端点为 0。
 - 从仓库源码可重建 Vivado 工程：`verify_rebuild: PASS`，重建 `zcap.bd` 与基线逐字节一致。
 - Linux DMAengine 驱动、板端应用、设备树片段、Yocto layer 源码及 ARM 交叉编译。
+- EDF 2026.2 镜像：`boot.bin`、含 `zcap` 与 `zcap.ko` 的 `edf-linux-disk-image` `.wic`/`.wic.xz`（构建机 `miku@192.168.159.150`）。
 - 主机接收程序、触发窗口 C 测试、Python 单元测试和验收入口脚本。
 - Git 管理和远程仓库交付；生成物、日志和镜像不纳入 Git。
 

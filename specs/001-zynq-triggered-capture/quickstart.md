@@ -11,11 +11,44 @@ vivado -mode batch -source hardware/bd/rebuild.tcl
 vivado -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream
 ```
 
+可先把工作区映射到短盘符，避免 IP 缓存路径接近 Windows 260 字符限制（Vivado `[IP_Flow 19-4995]` 警告）：
+
+```powershell
+subst O: E:\Users\zizim\orca\workspaces
+cd O:\undergraduate_design
+```
+
+需要在每次登录后恢复时，在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 加入 `cmd /c subst O: E:\Users\zizim\orca\workspaces`。
+
+若日志出现 `[Common 17-354] Could not open 'C' for writing` 或 `[Common 17-1257] Failed to create directory 'C'`，这不是路径长度问题：Vivado 进程的当前工作目录不可写（常见于从 `C:\` 驱动器根目录启动）。从工程目录启动 Vivado 即可，消息出现后综合通常仍会成功。
+
+## 0.1 构建产物与重建入口
+
+`build/` 全部是生成物，不纳入 Git。每个产物都能从仓库源码重建：
+
+| 产物 | 重建命令 | 技能 |
+|---|---|---|
+| `build/vivado/`、`build/release/zcap_routed.xsa` | `vivado -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream` | `vivado-ipi-assembler`、`vivado-revision-control` |
+| `build/zcap-assembly.tcl` | 同上，由装配流程生成 | `vivado-ipi-assembler` |
+| `build/iprepo/`、`build/zcap_package_*` | 在 Vivado 中重新封装 IP | `vivado-ip-configurator` |
+| `build/board_files/` | 从原厂 PS7 工程提取板卡定义 | `vivado-ipi-assembler`（板级预设） |
+| `build/sdt-routed/` | `~/.agents/skills/esw-xsa-to-sdt/scripts/gen_sdt.sh build/release/zcap_routed.xsa --outdir build/sdt-routed --custom-dts linux/image/zcap-system.dtsi` | `esw-xsa-to-sdt` |
+| `build/xsim/` | `python scripts/simulate.py --vivado-bin <Vivado>/bin --ross <vivado-simulate-rtl技能目录>` | `vivado-simulate-rtl` |
+| `build/zcap_core_ooc_utilization.rpt` | `vivado` OOC 综合 `zcap_core`（`xc7z020clg400-2`） | 无专用技能（直接使用 Vivado） |
+| `build/test_window.exe` | `gcc -std=c11 -Wall -Wextra -Werror -Ilinux/app tests/test_window.c linux/app/zcap_window.c -o build/test_window.exe` | 无专用技能（直接使用 gcc） |
+| `build/arm/zcap.o`（驱动） | `make -C linux/driver KERNEL_SRC=<xilinx_v2026.2 内核树> ARCH=arm CROSS_COMPILE=arm-amd-linux-gnueabi-` | 无专用技能（直接使用交叉工具链） |
+| `build/arm/zcap`（应用） | `make -C linux/app CC=arm-amd-linux-gnueabi-gcc` | 无专用技能（直接使用交叉工具链） |
+| `build/release/*.wic`、`build/release/boot.bin` | 在 Ubuntu 构建机执行 EDF 构建（见下文“镜像与板端启动”），再 `scp` 取回 | `esw-gen-machine-conf`、`esw-yocto-build` |
+| `build/edf-tools/` | 从技能目录复制脚本 | `esw-yocto-source-setup`、`esw-yocto-build` |
+| `build/revision-baseline/` | Vivado 版本控制基线快照 | `vivado-revision-control` |
+
+`build/board_files/`、`build/edf-tools/`、`build/iprepo/` 是重建输入或辅助脚本，保留；`build/release/`、`build/xsim/`、`build/arm/` 是论文证据，保留。详细工作流见对应技能：`esw-xsa-to-sdt`、`esw-gen-machine-conf`、`esw-yocto-build`、`vivado-simulate-rtl`。
+
 ## 1. 环境与启动
 
 ### Ubuntu 构建主机预检
 
-在全新的 Ubuntu 24.04 LTS 虚拟机安装主机依赖。以下命令在 Ubuntu 的 Bash 中执行。
+当前构建机的 SSH 入口为 `miku@192.168.159.150`，已配置免密公钥登录。在全新的 Ubuntu 24.04 LTS 虚拟机安装主机依赖。以下命令在 Ubuntu 的 Bash 中执行；从 Windows 连接当前构建机时先运行 `ssh miku@192.168.159.150`。
 
 ```bash
 sudo apt-get update
@@ -81,6 +114,17 @@ EOF
 ### 镜像与板端启动
 
 在 Windows 使用 SDTGen 2026.2 从带 bitstream 的 XSA 生成 SDT，纳入 `linux/image/zcap-system.dtsi`。将 SDT 和仓库内的 Linux 源码传到 Ubuntu，在 EDF 环境生成板卡机器配置。用板卡机器构建启动产物，用 Cortex-A9 通用机器构建根文件系统。登记镜像、内核、XSA、工具版本和 PS7 板级配置来源。 [镜像构建目标](../../README.md#4-linux-镜像)
+
+构建完成后把产物取回到 `build/release/`（已被 `.gitignore` 忽略）：
+
+```powershell
+cd O:\undergraduate_design\build\release
+scp miku@192.168.159.150:'~/Projects/ax7z020-edf-2026.2/sources/build/tmp/deploy/images/amd-cortexa9thf-neon-common/edf-linux-disk-image-amd-cortexa9thf-neon-common.rootfs.wic.xz' .
+scp miku@192.168.159.150:'~/Projects/ax7z020-edf-2026.2/sources/build/tmp/deploy/images/zynq-ax7z020-zcap/boot.bin' .
+xz -d edf-linux-disk-image-amd-cortexa9thf-neon-common.rootfs.wic.xz
+```
+
+用 `.wic` 烧录 MicroSD（SW1 1/2 OFF/OFF，断电拨档）即可启动；`boot.bin` 用于 QSPI 烧写或 JTAG 一次性启动。
 
 板端经 Mini USB 串口观察 Linux，执行 `uname -a`、`ip -br addr`，电脑 `ping <board-ip>`。直连示例使用板 `192.168.7.2/24`、电脑 `192.168.7.1/24`。 [板卡资料](../../.agents/skills/ax7z020/references/board.md)
 
