@@ -62,6 +62,7 @@ PS7 S_AXI_HP0 <---- DDR -> Linux /dev/zcap0 -> zcap 应用
 - [选题汇报](docs/选题汇报.md)：课题背景、目标、系统方案、当前基础和预期成果。
 - [SDD 功能规格](specs/001-zynq-triggered-capture/spec.md)：需求、用户故事和成功标准。
 - [验收入口](specs/001-zynq-triggered-capture/quickstart.md)：板端与主机端命令。
+- [构建产物说明](docs/build-artifacts.md)：`build/` 下每个产物的重建命令与对应技能。
 - [验证记录](artifacts/verification.md)：当前已有的验证证据和限制。
 
 ## 仓库结构
