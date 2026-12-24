@@ -146,14 +146,14 @@ pwsh -File scripts/acceptance.ps1 -Mode offline
 
 1. 用 SDTGen 从带 bitstream 的 XSA 生成 SDT，并加入 `linux/image/zcap-system.dtsi` 设备树片段。
 2. 用 `gen-machine-conf` 生成 `zynq-ax7z020-zcap` 机器配置。
-3. 将 `linux/image/meta-zcap` 加入 `BBLAYERS`。在 EDF 的 `conf/local.conf` 中加入 `IMAGE_INSTALL:append:amd-cortexa9thf-neon-common = " zcap"`。`zcap` 配方依赖 `zcap-module`，镜像会一并安装采集驱动。按顺序构建以下两个目标。
+3. 将本仓库 clone 到 `~/Projects/undergraduate_design`，把 `~/Projects/undergraduate_design/linux/image/meta-zcap` 加入 EDF 的 `conf/bblayers.conf`（配方用相对路径取 `linux/driver`、`linux/app`，三者须同在一个 `linux/` 下）。在 `conf/local.conf` 设置 `MACHINE ??= "amd-cortexa9thf-neon-common"` 与 `IMAGE_INSTALL:append:amd-cortexa9thf-neon-common = " zcap"`；`zcap` 依赖 `zcap-module`，镜像会一并安装驱动。当前机器上的完整配置与命令见 [artifacts/environment.md](artifacts/environment.md#edf-构建配置ubuntu-侧不在-git-中)。按顺序构建：
 
 ```bash
+bitbake edf-linux-disk-image                                # 默认 MACHINE=amd-cortexa9thf-neon-common
 MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
-MACHINE=amd-cortexa9thf-neon-common bitbake edf-linux-disk-image
 ```
 
-具体机器配置和当前构建环境见 [artifacts/environment.md](artifacts/environment.md) 与 [specs/001-zynq-triggered-capture/quickstart.md](specs/001-zynq-triggered-capture/quickstart.md)。
+具体机器配置和当前构建环境见 [artifacts/environment.md](artifacts/environment.md) 与 [specs/001-zynq-triggered-capture/quickstart.md](specs/001-zynq-triggered-capture/quickstart.md)。**Ubuntu 上需要手工配置的全部内容（EDF 检出、AppArmor、代码 clone、SDT/机器配置、`bblayers.conf`/`local.conf`、clangd 数据库、构建命令与产物）见 [docs/edf-ubuntu-setup.md](docs/edf-ubuntu-setup.md)。**
 
 ### 5. 上板验收（有板时）
 

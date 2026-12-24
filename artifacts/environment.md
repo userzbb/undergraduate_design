@@ -17,3 +17,38 @@
 - 新机的板卡机器配置及 Linux 域设备树已生成。`gen-machine-conf` 启动原生工具构建时通过 `aa-exec -p zcap-edf-bitbake` 使用上述规则。内核模块链接及镜像验收见 T008、T020。
 
 板卡来源的 SHA-256 为 `net_test.xpr` 的 `043f9bdc7131caa1d095f531eaa3316958cf393e2b8cb9226402f542b3156f76` 和 PS7 `.xci` 的 `a35b77b70538e0873408efb1115f19fd0909aa426d046d18efa5f6d3db55b0df`。
+
+## EDF 构建配置（Ubuntu 侧，不在 git 中）
+
+这些是 EDF `sources/build/conf/` 里的本机配置；重建虚拟机时按 [quickstart 预检](../specs/001-zynq-triggered-capture/quickstart.md#ubuntu-构建主机预检) 之后照下表重做即可。完整的从零步骤、clangd 数据库、构建产物位置和常见坑见 [docs/edf-ubuntu-setup.md](../docs/edf-ubuntu-setup.md)。EDF 根目录 `~/Projects/ax7z020-edf-2026.2` 本身不是本项目仓库，项目源码放在单独 clone 里。
+
+| 文件 / 位置 | 配置 | 作用 |
+|---|---|---|
+| `~/Projects/undergraduate_design` | 本仓库的完整 `git clone`（`git@github.com:userzbb/undergraduate_design.git`）；Ubuntu 公钥 `ax7z020-ubuntu-vm` 已加到 GitHub 账号用于拉取/推送 | 代码源，`git pull/push` 都在这 |
+| `sources/build/conf/bblayers.conf:55` | `  /home/miku/Projects/undergraduate_design/linux/image/meta-zcap \` | 把项目 layer 注册进 BitBake；`meta-zcap` 的配方用 `../../../../driver`、`../../../../app` 取源码，所以 `image/` 必须和 `driver/`、`app/` 同在 clone 的 `linux/` 下 |
+| `sources/build/conf/local.conf:37` | `MACHINE ??= "amd-cortexa9thf-neon-common"`（2026-12-25 由 `qemuarm64` 改为 rootfs/Cortex-A9 机器；备份 `local.conf.bak-20261225`） | 不带 `MACHINE=` 时默认编根文件系统机器；`boot.bin` 仍需在命令前显式 `MACHINE=zynq-ax7z020-zcap` |
+| `sources/build/conf/local.conf:357` | `IMAGE_INSTALL:append:amd-cortexa9thf-neon-common = " zcap"` | 把 `/usr/bin/zcap` 和 `zcap.ko` 装进 rootfs 镜像 |
+| `sources/build/conf/local.conf:92` | `DISTRO ?= "amd-edf"` | EDF 发行版（默认值，未改） |
+| `sources/build/conf/machine/zynq-ax7z020-zcap.conf`、`conf/dts/zynq-ax7z020-zcap/` | `gen-machine-conf` 从 XSA+SDT 生成，并纳入 `linux/image/zcap-system.dtsi` | 板卡机器与设备树配置 |
+| `linux/driver/Makefile`（在仓库里） | `KERNEL_SRC ?=` 指向 EDF `.../linux-zynq_ax7z020_zcap-standard-build`；`CROSS_COMPILE ?=` 指向 Yocto 原生工具链；`ARCH ?= arm` | 脱离 BitBake 单独 `make` 模块、生成 clangd 数据库 |
+| `/etc/apparmor.d/zcap-edf-bitbake` | 只给这份检出的 BitBake 授予 `userns` | Ubuntu 24.04 AppArmor 下 BitBake 解析/原生工具构建所需 |
+
+在 Ubuntu 上构建（每个新终端先加载环境）：
+
+```bash
+cd ~/Projects/ax7z020-edf-2026.2/sources
+source ./edf-init-build-env build
+
+# 驱动 + 应用（默认 MACHINE=amd-cortexa9thf-neon-common）
+bitbake zcap-module zcap
+
+# SD 根文件系统镜像
+bitbake edf-linux-disk-image
+
+# 启动产物 boot.bin（必须显式指定板卡机器）
+MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
+```
+
+产物：`sources/build/tmp/deploy/images/zynq-ax7z020-zcap/boot.bin`、`sources/build/tmp/deploy/images/amd-cortexa9thf-neon-common/edf-linux-disk-image-*.rootfs.wic(.xz)`。改完仓库代码不必搬进 EDF：BitBake 按 `bblayers.conf` 读 `~/Projects/undergraduate_design/linux/image/meta-zcap`，`bitbake -e zcap-module` 的 `FILESEXTRAPATHS`/`SRC_URI` 可核对源码位置。
+
+> 2026-12-25 前 `local.conf` 的默认 `MACHINE` 是 `qemuarm64`，直接 `bitbake zcap-module` 会编错机器（慢且内核/工具链不同）；现已改为 `amd-cortexa9thf-neon-common`。

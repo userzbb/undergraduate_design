@@ -17,7 +17,7 @@ vivado -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream
 
 ### Ubuntu 构建主机预检
 
-当前构建机的 SSH 入口为 `miku@192.168.159.150`，已配置免密公钥登录。在全新的 Ubuntu 24.04 LTS 虚拟机安装主机依赖。以下命令在 Ubuntu 的 Bash 中执行；从 Windows 连接当前构建机时先运行 `ssh miku@192.168.159.150`。
+当前构建机的 SSH 入口为 `miku@192.168.159.150`，已配置免密公钥登录。在全新的 Ubuntu 24.04 LTS 虚拟机安装主机依赖。以下命令在 Ubuntu 的 Bash 中执行；从 Windows 连接当前构建机时先运行 `ssh miku@192.168.159.150`。全部本机手工配置（含 clone、`bblayers.conf`/`local.conf`、SDT、clangd 数据库、常见坑）汇总在 [docs/edf-ubuntu-setup.md](../../docs/edf-ubuntu-setup.md)。
 
 ```bash
 sudo apt-get update
@@ -84,7 +84,14 @@ EOF
 
 ### 镜像与板端启动
 
-在 Windows 使用 SDTGen 2026.2 从带 bitstream 的 XSA 生成 SDT，纳入 `linux/image/zcap-system.dtsi`。将 SDT 和仓库内的 Linux 源码传到 Ubuntu，在 EDF 环境生成板卡机器配置。用板卡机器构建启动产物，用 Cortex-A9 通用机器构建根文件系统。登记镜像、内核、XSA、工具版本和 PS7 板级配置来源。 [镜像构建目标](../../README.md#4-linux-镜像)
+在 Windows 使用 SDTGen 2026.2 从带 bitstream 的 XSA 生成 SDT，纳入 `linux/image/zcap-system.dtsi`。在 Ubuntu 上 `git clone` 本仓库到 `~/Projects/undergraduate_design`（勿把源码拷进 EDF 目录），把 `linux/image/meta-zcap` 加入 EDF 的 `conf/bblayers.conf`，并在 `conf/local.conf` 设置 `MACHINE ??= "amd-cortexa9thf-neon-common"` 与 `IMAGE_INSTALL:append:amd-cortexa9thf-neon-common = " zcap"`。在 EDF 环境生成板卡机器配置；用板卡机器构建启动产物，用 Cortex-A9 通用机器构建根文件系统。登记镜像、内核、XSA、工具版本和 PS7 板级配置来源；本机已做的配置清单见 [artifacts/environment.md](../../artifacts/environment.md#edf-构建配置ubuntu-侧不在-git-中)。 [镜像构建目标](../../README.md#4-linux-镜像)
+
+```bash
+cd ~/Projects/ax7z020-edf-2026.2/sources
+source ./edf-init-build-env build
+bitbake edf-linux-disk-image                                # 默认 MACHINE=amd-cortexa9thf-neon-common
+MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
+```
 
 构建完成后把产物取回到 `build/release/`（已被 `.gitignore` 忽略）：
 
