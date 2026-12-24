@@ -54,7 +54,7 @@ PS7 S_AXI_HP0 <---- DDR -> Linux /dev/zcap0 -> zcap 应用
 | DMA 接收 | AXI DMA S2MM Scatter-Gather，DMA specifier `1` |
 | 中断 | S2MM 完成中断接 PS7 `IRQ_F2P` |
 | 控制台 | UART1，MIO48/49，115200 8N1 |
-| 网口 | PS GEM0，RGMII，板载 KSZ9031RNX，MDIO 地址 3 |
+| 网口 | PS GEM0，RGMII，板载 KSZ9031RNX，MDIO 地址 1（原理图 straps；上板用 MDIO 复核） |
 | 设备树节点 | `compatible = "ax7z020,zcap-1.0"`，`dma-names = "rx"` |
 
 ## 文档

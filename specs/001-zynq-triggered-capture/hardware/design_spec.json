@@ -14,7 +14,7 @@
         {"name": "ethernet", "protocol": "Ethernet", "direction": "bidirectional", "scope": "external"},
         {"name": "console", "protocol": "UART", "direction": "bidirectional", "scope": "external"}
       ],
-      "parameters": {"reference_clock_mhz": 33.333333, "ddr_bytes": 1073741824, "ethernet_mac": "GEM0", "rgmii_mio": "16-27", "mdio_mio": "52/53", "phy": "KSZ9031RNX", "phy_address": 3, "console": "UART1 MIO48/49 115200 8N1 via CP2102GM", "boot_medium": "MicroSD via SD0"}
+      "parameters": {"reference_clock_mhz": 33.333333, "ddr_bytes": 1073741824, "ethernet_mac": "GEM0", "rgmii_mio": "16-27", "mdio_mio": "52/53", "phy": "KSZ9031RNX", "phy_address": 1, "console": "UART1 MIO48/49 115200 8N1 via CP2102GM", "boot_medium": "MicroSD via SD0"}
     },
     {
       "name": "capture_core", "workload_type": "custom_pl",

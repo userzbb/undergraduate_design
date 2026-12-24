@@ -18,6 +18,8 @@
 | EDF 镜像依赖 | `packagegroup-boot-artifacts` 和 `edf-linux-disk-image` 的 `--no-setscene -n` 预检通过。启动依赖包含 FSBL、U-Boot、设备树和 `xilinx-bootbin`。将 `zcap-module` 声明为 `zcap` 的运行时依赖后，重新生成的根文件系统依赖图包含两个配方。 | `board-plan.log`、`rootfs-plan.log`、`edf-linux-disk-image.pn-buildlist`（Ubuntu EDF 根目录） |
 | EDF 镜像构建 | 在 `miku@192.168.159.150` 上完成。`packagegroup-boot-artifacts`（板卡机器）部署了 `boot.bin`，清单含 FSBL、bitstream、U-Boot 和设备树。`edf-linux-disk-image`（`amd-cortexa9thf-neon-common`）部署了 4.1 GiB `.wic`、136 MiB `.wic.xz` 与 `.wic.qemu-sd`，版本文件为 EDF `26.11+release-63046773`。根文件系统含 `/usr/bin/zcap`、`zcap.ko` 和 `modules-load.d/zcap.conf`，部署目录有 `zcap` 与 `zcap-module` RPM。两次构建的所有任务均成功，但 BitBake 因 sstate 镜像缺少个别 `.siginfo` 文件而以非零码退出（启动产物 1 条、根文件系统 2 条），属镜像源缺文件，非配方失败。 | `board-build.log`、`rootfs-build.log`（Ubuntu EDF 根目录） |
 
+> 2026-12-24 修订：非 B 版原理图 PHY straps 为 `001`（MDIO 地址 1），手册所写 `011`（3）为笔误。上表 SDT/EDF 行中的 “PHY 3” 是修订前基线镜像的检查记录；设备树片段、spec 和 README 已改为地址 1，需要重新生成 SDT/EDF 设备树并上板用 MDIO 确认。PL/bitstream/XSA 不受影响。
+
 构建产物和日志由本地构建生成，未纳入 Git。Linux 驱动已获得 ARM 对象编译证据，内核模块已链接进 `.wic` 根文件系统；Linux 实板启动及 1 MS/s 实测仍需单独验证。
 
 SDD 流程在实现前检查原生 Ubuntu EDF 环境。最后的 `speckit.thesis` 阶段要求实现任务、镜像和板端实测证据齐全后才允许写入 `thesis/`。

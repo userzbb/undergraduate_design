@@ -10,7 +10,7 @@
     status = "okay";
 };
 
-/* AX7Z020 non-B, onboard KSZ9031RNX strapped to MDIO address 3. */
+/* AX7Z020 non-B, onboard KSZ9031RNX strapped to MDIO address 1 (PHY_AD0=1, PHY_AD1=0). */
 &gem0 {
     phy-mode = "rgmii-id";
     phy-handle = <&zcap_phy>;
@@ -19,8 +19,8 @@
         #address-cells = <1>;
         #size-cells = <0>;
 
-        zcap_phy: ethernet-phy@3 {
-            reg = <3>;
+        zcap_phy: ethernet-phy@1 {
+            reg = <1>;
         };
     };
 };

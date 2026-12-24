@@ -31,7 +31,7 @@ PL 在 100 MHz 时钟域产生数字测试样本、标记阈值上升沿并对�
 ## Design
 
 1. **控制与数据。** Linux APU 通过 PS GP 访问采集核和 DMA 寄存器。DMA 从采集核接收 AXI4-Stream，状态、描述符和数据经 PS HP 访问 DDR，S2MM IRQ 递交给 PS GIC。流负载为 4.125 MB/s，DDR 写入设计预算为至少 5 MB/s，描述符另计。PS FCLK 和同步复位直接约束 PL 域，捕获核没有外部 I/O。
-2. **板级启动。** GEM0 走 MIO16–27，MDC/MDIO 走 MIO52/53，PHY 为 KSZ9031RNX，地址 3。板载 Mini USB 串口为 UART1，MIO48/49、B12/C12、Bank 501、115200 8N1。核对 AX7Z020 专用 PS7 DDR 设置；MicroSD 启动档为 SW1 1/2 OFF/OFF，断电拨档。 [板级资料](../../.agents/skills/ax7z020/references/board.md)
+2. **板级启动。** GEM0 走 MIO16–27，MDC/MDIO 走 MIO52/53，PHY 为 KSZ9031RNX，地址 1（原理图 straps 为 `001`；手册所写 `011` 为笔误，上板用 MDIO 复核）。板载 Mini USB 串口为 UART1，MIO48/49、B12/C12、Bank 501、115200 8N1。核对 AX7Z020 专用 PS7 DDR 设置；MicroSD 启动档为 SW1 1/2 OFF/OFF，断电拨档。 [板级资料](../../.agents/skills/ax7z020/references/board.md)
 3. **驱动。** 通过设备树按名请求 DMAengine `rx` 通道。DMA 映射使用通道对应的设备，HP 视为非硬件一致性路径。驱动以有界队列交接完成的整帧，使用一个在途描述符让任意整帧结束可以得到完成中断，PL 按帧缓冲中断响应期间的数据。同步终止完成后才释放缓冲区。
 4. **用户态。** PL 保留采样时域的事件标记，板端程序以样本索引控制单事件前后窗口。UDP 直播帧包含会话标识，电脑获取持久终态统计后才结算缺失。完整记录采用原子提交，经文件传输获取。
 5. **验证。** 验证路径按板内序列、数据运输、触发运行、恢复和持续性能递进。断收实验用电脑临时丢弃或停止读取数据，驱动过载实验暂停板端读者。每个观测边界独立计数。
