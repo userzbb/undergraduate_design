@@ -13,6 +13,8 @@
 | [AX7Z020 非 B 版底板原理图（Rev 1.0，2019-06-12）](https://github.com/alinxalinx/AX7Z020B_2023.1/blob/master/Hardware/01_SCH/ax7z010_ax7z020_SCH.pdf) | LED/KEY、扩展口、电源、SW1、PHY straps（第 8 页）、XADC 等 | 在线 PDF；CSV 据此整理 |
 | [AC7Z010/AC7Z020 核心板原理图（Rev 1.0，2022-11-30）](https://github.com/alinxalinx/AX7Z020B_2023.1/blob/master/Hardware/01_SCH/ac7z010_ac7z020_SCH.pdf) | DDR3、QSPI、PS MIO、Bank13/34/35、Bank0、电源 | 在线 PDF |
 | [AX7Z020 非 B 版用户手册 REV1.0（2019 款，50 页）](https://www.alinx.com/public/upload/file/AX7Z020_UG.pdf) | 各外设引脚表、电源、接口说明 | 在线 PDF；与原理图/CSV 不一致时以原理图/CSV 为准 |
+| [AX7Z010/AX7Z020 非 B 底板 PCB（Allegro）](https://github.com/alinxalinx/AX7Z020B_2023.1/blob/master/Hardware/02_PCB/AX7Z010_AX7Z020_PCB_Allegro.brd)、[AX7Z020B 底板 PCB（Allegro）](https://github.com/alinxalinx/AX7Z020B_2023.1/blob/master/Hardware/02_PCB/AX7Z010B_AX7Z020B_Allegro.brd) | 底板 PCB 布局/网络名 | 官方**不提供可编辑原理图源文件**（仅 PDF）；底板 PCB 为 Allegro `.brd`；核心板 PCB 源文件不提供 |
+| [AX7020 OrCAD 原理图库](https://github.com/alinxalinx/AX7020_2023.1/blob/master/Hardware/01_SCH/AX7020_sch_lib_orcad_16_5.OLB)、[AX7020 Allegro 库](https://github.com/alinxalinx/AX7020_2023.1/blob/master/Hardware/02_PCB/AX7020_Allegro_lib.zip) | AX7020 原理图符号库/PCB 库（非原理图工程） | 仅符号库，无完整原理图源文件 |
 
 CSV 校验和（当前值）：
 
