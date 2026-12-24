@@ -27,7 +27,7 @@ metadata:
 ## 1. 证据优先级
 
 1. **用户核对过的非 B 版引脚 CSV**（`pins.csv` / `connectors.csv`，校验和见 [evidence.md](references/evidence.md)）——引脚/球位/连接器事实的最高权威。
-2. **AX7Z020 非 B 版原理图与用户手册**（用户已按其核对 CSV；skill 内不重复保存本地路径）。手册/原理图文字冲突时以原理图和 CSV 为准，并在回答中标出冲突。
+2. **AX7Z020 非 B 版原理图与用户手册**（在线 PDF 链接见 [evidence.md](references/evidence.md) §1.1）。手册/原理图文字冲突时以原理图和 CSV 为准，并在回答中标出冲突。
 3. **官方在线文档**：AC7Z020 / AX7Z020B / AX7020 User Manual（`docs.alinx.com`）与 2023.1 ReadTheDocs / 官方 PDF（见 [boards.md](references/boards.md)）。
 4. `alinxalinx/AX7Z020B_2023.1`：**B 版仓库**（默认分支 `master`，Vivado 2023.1 例程；仓库内同时放了非 B 版与 B 版原理图，务必看文件名）。
 5. `alinxalinx/AX7020_2023.1`：**另一块板**，仅在用户明确使用 AX7020 时参考。

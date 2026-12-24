@@ -17,7 +17,7 @@
 | 项目 | AX7Z020（非 B，本 skill） | AX7Z020B | AX7020 |
 |---|---|---|---|
 | 官方仓库 | 无单独的 2023.1 非 B 仓库；B 仓库里也放了非 B 原理图 | `alinxalinx/AX7Z020B_2023.1`（分支 `master`） | `alinxalinx/AX7020_2023.1`（分支 `master`） |
-| 原理图文件（官方仓库内） | `Hardware/01_SCH/ax7z010_ax7z020_SCH.pdf`、`ac7z010_ac7z020_SCH.pdf` | `Hardware/01_SCH/ax7z010B_ax7z020B_SCH.pdf`（同仓库也有非 B 版 PDF，注意文件名） | `Hardware/01_SCH/AX7020开发板原理图V2.0.pdf`、`AX7010_AX7020管脚.xlsx` |
+| 原理图文件（在线，官方仓库内） | [ax7z010_ax7z020_SCH.pdf](https://github.com/alinxalinx/AX7Z020B_2023.1/blob/master/Hardware/01_SCH/ax7z010_ax7z020_SCH.pdf)、[ac7z010_ac7z020_SCH.pdf](https://github.com/alinxalinx/AX7Z020B_2023.1/blob/master/Hardware/01_SCH/ac7z010_ac7z020_SCH.pdf) | [ax7z010B_ax7z020B_SCH.pdf](https://github.com/alinxalinx/AX7Z020B_2023.1/blob/master/Hardware/01_SCH/ax7z010B_ax7z020B_SCH.pdf)（同仓库也有非 B 版 PDF，注意文件名） | [AX7020开发板原理图V2.0.pdf](https://github.com/alinxalinx/AX7020_2023.1/blob/master/Hardware/01_SCH/AX7020%E5%BC%80%E5%8F%91%E6%9D%BF%E5%8E%9F%E7%90%86%E5%9B%BEV2.0.pdf)、[AX7010_AX7020管脚.xlsx](https://github.com/alinxalinx/AX7020_2023.1/blob/master/Hardware/01_SCH/AX7010_AX7020%E7%AE%A1%E8%84%9A.xlsx) |
 | 核心板 DDR3 | 2× **MT41K256M16TW-107**，共 1 GiB，32 位 | 同非 B | 2× **H5TQ4G63AFR-PBC**（兼容 MT41J256M16RE-125），共 1 GiB，32 位 |
 | 以太网 PHY | **KSZ9031RNX**（Micrel），PHY 地址原理图为 0x01 | 原理图器件为 **JL2121D**（原理图同时标有兼容型号 RTL8211F；README_CN 写 JL2121），PHY 地址仍为 001 | **RTL8211E-VL**（Realtek），PHY 地址仍为 001 |
 | RTC | **DS1338**（I²C，0x68，PS I²C0） | **DS1338Z-33**（同系列 I²C RTC，封装/型号后缀不同） | **DS1302**（三线接口，接 PL Bank34/35：SCLK R19、RESET L15、DATA L14） |

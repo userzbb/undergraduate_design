@@ -10,9 +10,9 @@
 |---|---|---|
 | `references/pins.csv` | 400 个芯片球位：球位、amd_pin、bank、mio、group、signal、core_pin、base_pin、note | 用户整理并核对，原样保留 |
 | `references/connectors.csv` | 330 个连接器管脚（J3/J20/J21/J29/J30） | 用户整理并核对，原样保留 |
-| AX7Z020 非 B 版底板原理图（Rev 1.0，2019） | LED/KEY、扩展口、电源、SW1、PHY straps、XADC 等 | 用户已按其核对 CSV |
-| AC7Z010/AC7Z020 核心板原理图（Rev 1.0，2022-11-30） | DDR3、QSPI、PS MIO、Bank13/34/35、Bank0、电源 | 用户已按其核对 CSV |
-| AX7Z020 非 B 版用户手册 REV1.0（2019 款，50 页） | 各外设引脚表、电源、接口说明 | 与原理图/CSV 不一致时以原理图/CSV 为准 |
+| [AX7Z020 非 B 版底板原理图（Rev 1.0，2019-06-12）](https://github.com/alinxalinx/AX7Z020B_2023.1/blob/master/Hardware/01_SCH/ax7z010_ax7z020_SCH.pdf) | LED/KEY、扩展口、电源、SW1、PHY straps（第 8 页）、XADC 等 | 在线 PDF；CSV 据此整理 |
+| [AC7Z010/AC7Z020 核心板原理图（Rev 1.0，2022-11-30）](https://github.com/alinxalinx/AX7Z020B_2023.1/blob/master/Hardware/01_SCH/ac7z010_ac7z020_SCH.pdf) | DDR3、QSPI、PS MIO、Bank13/34/35、Bank0、电源 | 在线 PDF |
+| [AX7Z020 非 B 版用户手册 REV1.0（2019 款，50 页）](https://www.alinx.com/public/upload/file/AX7Z020_UG.pdf) | 各外设引脚表、电源、接口说明 | 在线 PDF；与原理图/CSV 不一致时以原理图/CSV 为准 |
 
 CSV 校验和（当前值）：
 
@@ -36,6 +36,8 @@ c8843f4a632fa24d57ce43d7ba0a493d8b6aa449c3c731ea9fae7a40dd46986c  references/con
 - AX7Z020B User Manual（V1.0，2026.12.16）：<https://docs.alinx.com/wiki/AMD-Dev-Board/Zynq-7000/AX7Z020B/AX7Z020B-User-Manual.html>
 - AX7020 User Manual（V1.0，2026.12.16）：<https://docs.alinx.com/wiki/AMD-Dev-Board/Zynq-7000/AX7020/AX7020-User-Manual.html>
 - AX7Z020/AX7Z020B 2023.1 ReadTheDocs：<https://ax7z020b-20231-v101.readthedocs.io/zh-cn/latest/>
+- B 版底板原理图（在线）：<https://github.com/alinxalinx/AX7Z020B_2023.1/blob/master/Hardware/01_SCH/ax7z010B_ax7z020B_SCH.pdf>
+- AX7020 底板原理图与管脚表（在线）：<https://github.com/alinxalinx/AX7020_2023.1/blob/master/Hardware/01_SCH/AX7020%E5%BC%80%E5%8F%91%E6%9D%BF%E5%8E%9F%E7%90%86%E5%9B%BEV2.0.pdf>、<https://github.com/alinxalinx/AX7020_2023.1/blob/master/Hardware/01_SCH/AX7010_AX7020%E7%AE%A1%E8%84%9A.xlsx>
 - AX7020 2023.1 ReadTheDocs：<https://ax7020-20231-v101.readthedocs.io/>
 - 官方 PDF：<https://www.alinx.com/public/upload/file/AX7Z020_UG.pdf>、<https://www.alinx.com/public/upload/file/AX7Z020B_UG.pdf>、<https://www.alinx.com/public/upload/file/AX7020_UG.pdf>
 - AMD UG585 Zynq-7000 TRM（Boot Mode Pin Settings、ACP）：<https://docs.amd.com/r/en-US/ug585-zynq-7000-SoC-TRM>
