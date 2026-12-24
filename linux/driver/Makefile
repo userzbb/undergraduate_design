@@ -12,6 +12,8 @@ all:
 	$(MAKE) -C $(KERNEL_SRC) M=$(CURDIR) ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) modules
 modules_install:
 	$(MAKE) -C $(KERNEL_SRC) M=$(CURDIR) ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) modules_install
+# Do not delegate to the kernel's clean: it removes compile_commands.json too.
 clean:
-	$(MAKE) -C $(KERNEL_SRC) M=$(CURDIR) ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) clean
+	$(RM) *.o *.ko *.mod *.mod.c .*.o .*.cmd .*.d Module.symvers modules.order
+	$(RM) -r .tmp_versions
 endif
