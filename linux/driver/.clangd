@@ -1,0 +1,7 @@
+CompileFlags:
+  Remove:
+    - -mno-fdpic
+    - -fno-ipa-sra
+    - -fno-allow-store-data-races
+    - -fzero-init-padding-bits=*
+    - -fconserve-stack
