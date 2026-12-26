@@ -6,6 +6,7 @@
 /NA/
 /.srcs/
 /.Xil/
+/.agents/
 
 # Ross scratch outputs. Keep the reviewed hardware specification and IP intent.
 /specs/*/hardware/*
