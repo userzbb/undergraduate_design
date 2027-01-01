@@ -100,8 +100,17 @@ cd C:\actions-runner-zcap
 3. 确认 `vivado` 在系统 PATH（`Get-Command vivado`），且 Vivado 2026.2 许可证可用；工作区建议使用短路径，避免 IP cache 路径过长。
 4. 手动触发 `Actions → Build hardware bitstream (self-hosted Windows) → Run workflow`：
    - checkout 指定 ref；
-   - 清理 `build/vivado`，执行 `vivado -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream`；
-   - 上传 artifact `zcap-hardware-<run_number>`，包含 `zcap_routed.xsa`（内嵌 bitstream）、可选 `zcap_wrapper.bit`、`SHA256SUMS`；
+   - 清理 `build/vivado`，执行 `vivado -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream`（导出 `zcap_routed.xsa`、`zcap.xsa`）；
+   - 用 SDTGen 从 `zcap_routed.xsa` 生成 SDT（`build/sdt-routed/`，含 `zcap_routed.bit`）；
+   - 上传 artifact `zcap-hardware-<run_number>`：`zcap_routed.xsa`、`zcap.xsa`（若生成）、`zcap_wrapper.bit`（若生成）、`zcap_bd.tcl`、`sdt-boot.tar.gz`、`SHA256SUMS`；
+   - 另上传 `zcap-sdt` artifact（`sdt-boot.tar.gz`），供 Ubuntu 镜像构建使用；
    - 填 `release_tag` 可覆盖更新该 Release 的硬件资产。
 
-**注意**：硬件 workflow 不会自动修改 Ubuntu runner 的 SDT/机器配置；RTL 改动并生成新 XSA 后，仍需在 Ubuntu 侧重生成 SDT/`zynq-ax7z020-zcap` 机器配置并重新构建 `boot.bin`（或先触发硬件 workflow 得到 XSA 后按 `docs/edf-ubuntu-setup.md` §6/§9 更新），再重新触发 `.wic`/`boot.bin` 构建。
+### 硬件 → 镜像全链路（RTL 改动后）
+
+1. 先触发上面的 Windows 硬件 workflow，得到 run ID（例如 `53184916012`）和 `zcap-hardware-<n>` / `zcap-sdt` artifacts。
+2. 触发 `Build EDF image (self-hosted)`，填：
+   - `hardware_run_id`: 上一步的 Windows run ID；
+   - `release_tag`: 可选，例如 `v1.2.0`（需先创建该 Release / tag）。
+3. Ubuntu job 会下载 `zcap-sdt`，替换 `~/Projects/ax7z020-edf-2026.2/sdt-boot/`，执行 `gen-machine-conf` 重新生成 `zynq-ax7z020-zcap` 机器配置，再执行 `bitbake edf-linux-disk-image` 与 `MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts`，上传 `zcap-edf-<run_number>` artifact（`.wic.xz`、`boot.bin`、`SHA256SUMS`），并把产物附到 `release_tag`（若填写）。
+4. 不填 `hardware_run_id` 时沿用 Ubuntu 上现有 SDT/机器配置，只重建 `.wic`/`boot.bin`。
