@@ -172,6 +172,15 @@ make clean                 # 只清 *.o/*.ko/*.cmd，不再删 compile_commands.
 
 ## 9. 构建镜像与产物
 
+**推荐**：不要本地手工 scp 大文件，用 GitHub Actions（runner 已注册为 Ubuntu VM 上的 `zcap-edf-vm`）：
+
+- 手动触发 `Build EDF image (self-hosted)`，或 `gh workflow run build-image.yml --ref main`；
+- 产物在 Actions artifact `zcap-edf-<run_number>`（`.wic.xz`、`boot.bin`、`SHA256SUMS`），也可填 `release_tag` 附到已有 Release；
+- 本地 Windows 下载：`gh run download <RUN_ID> -D build/release`；
+- 配置与 runner 说明见 [docs/ci.md](ci.md)。本地 `build/` 已清理，只在需要临时重建时执行下面的命令。
+
+本地手工构建（可选）：
+
 ```bash
 cd ~/Projects/ax7z020-edf-2026.2/sources
 source ./edf-init-build-env build
@@ -193,13 +202,10 @@ MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts   # boot.bin
 - `/etc/systemd/network/10-eth0-static.network`：`eth0` 静态地址 `192.168.7.2/24`（systemd-networkd 启用）。
 - `/home/amd-edf/.ssh/authorized_keys`：Windows 主机公钥（UID/GID 1000，目录 700，文件 600）。
 
-取回 Windows（脚本见 [quickstart · 镜像与板端启动](../specs/001-zynq-triggered-capture/quickstart.md#镜像与板端启动)）：
+取回 Windows：
 
-```powershell
-cd O:\undergraduate_design\build\release
-scp miku@192.168.159.150:'~/Projects/ax7z020-edf-2026.2/sources/build/tmp/deploy/images/amd-cortexa9thf-neon-common/edf-linux-disk-image-amd-cortexa9thf-neon-common.rootfs.wic.xz' .
-scp miku@192.168.159.150:'~/Projects/ax7z020-edf-2026.2/sources/build/tmp/deploy/images/zynq-ax7z020-zcap/boot.bin' .
-```
+- 推荐使用 Release / Actions artifact：`gh run download <RUN_ID> -D build/release`（生成 `build/release/zcap-edf-<n>/`）。
+- 仅本地手工构建时才需要 `scp`（脚本见 [quickstart · 镜像与板端启动](../specs/001-zynq-triggered-capture/quickstart.md#镜像与板端启动)）。
 
 ## 10. Windows 侧配置（简述）
 
@@ -212,7 +218,7 @@ vivado -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream
 ```
 
 - 板卡预设来自 ALINX 原厂工程提取，XSA 由 SDTGen 转 SDT；板卡来源 SHA-256 见 `artifacts/environment.md`。
-- Windows 不构建 EDF/Yocto；只做 Vivado、SDTGen、`tests/test_window.c`（gcc）和主机 Python 测试，镜像在 Ubuntu 构建后 `scp` 回来。
+- Windows 不构建 EDF/Yocto；只做 Vivado、SDTGen、`tests/test_window.c`（gcc）和主机 Python 测试。镜像/启动产物由 GitHub Actions 自托管 runner 或 Ubuntu 手工 `bitbake` 构建，从 Release/artifact 获取；本地 `build/` 已清理。
 
 ## 11. 常见坑（都已遇到过）
 
@@ -235,5 +241,5 @@ vivado -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream
 4. Windows 生成 SDT 传到 Ubuntu，`gen-machine-conf` 生成 `zynq-ax7z020-zcap` 机器配置（§6）。
 5. 改 `bblayers.conf`（meta-zcap）和 `local.conf`（`MACHINE ??=`、`IMAGE_INSTALL:append`）（§7）。
 6. 需要 IDE 补全时生成 `compile_commands.json`（§8）。
-7. `bitbake zcap-module zcap`、`bitbake edf-linux-disk-image`、`MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts`（§9），产物 `scp` 回 Windows。
+7. 构建产物：优先触发 GitHub Actions `Build EDF image (self-hosted)` 并下载 artifact/Release；需要本地诊断时执行 §9 的 `bitbake` 命令。
 8. 检查 `git status` 干净、`bitbake-layers show-layers` 有 `zcap`、`bitbake -e | grep ^MACHINE=` 正确。

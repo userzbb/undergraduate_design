@@ -66,7 +66,7 @@ PS7 S_AXI_HP0 <---- DDR -> Linux /dev/zcap0 -> zcap 应用
 - [选题汇报](docs/选题汇报.md)：课题背景、目标、系统方案、当前基础和预期成果。
 - [SDD 功能规格](specs/001-zynq-triggered-capture/spec.md)：需求、用户故事和成功标准。
 - [验收入口](specs/001-zynq-triggered-capture/quickstart.md)：板端与主机端命令。
-- [构建产物说明](docs/build-artifacts.md)：`build/` 下每个产物的重建命令与对应技能。
+- [构建产物说明](docs/build-artifacts.md)：本地 `build/` 下每个产物的重建命令；发布/烧录产物优先从 GitHub Release 或 Actions artifact 获取，见 [docs/ci.md](docs/ci.md)。
 - [验证记录](artifacts/verification.md)：当前已有的验证证据和限制。
 
 ## 仓库结构
@@ -119,7 +119,7 @@ vivado -mode batch -source hardware/bd/rebuild.tcl
 vivado -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream
 ```
 
-主要输出位于 `build/vivado/`；带 bitstream 的 XSA 为 `build/vivado/zcap_routed.xsa`。当前工程已生成并通过 `verify_rebuild: PASS`，但生成物不纳入 Git。
+主要输出位于本地 `build/vivado/`；带 bitstream 的 XSA 为 `build/vivado/zcap_routed.xsa`（本地构建生成，不纳入 Git；发布版见 GitHub Release 的 `zcap_routed.xsa`）。当前工程已生成并通过 `verify_rebuild: PASS`。
 
 ### 2. RTL 仿真
 
@@ -157,11 +157,20 @@ bitbake edf-linux-disk-image                                # 默认 MACHINE=amd
 MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
 ```
 
-烧录 `.wic` 到 SD 卡后，必须把 `build/release/boot.bin` 复制到 SD 卡 FAT 分区根目录并命名为 `BOOT.BIN`；`edf-linux-disk-image` 使用通用机器，不含板级 `BOOT.BIN`，缺它 BootROM 不会启动。板卡实测 PHY MDIO 地址为 3（设备树片段已改为 `ethernet-phy@3`）。
+烧录 `.wic` 到 SD 卡后，必须把同一来源的 `boot.bin`（GitHub Release / Actions artifact 中的 `boot.bin`，或本地手工构建的 `build/release/boot.bin`）复制到 SD 卡 FAT 分区根目录并命名为 `BOOT.BIN`；`edf-linux-disk-image` 使用通用机器，不含板级 `BOOT.BIN`，缺它 BootROM 不会启动。板卡实测 PHY MDIO 地址为 3（设备树片段已改为 `ethernet-phy@3`）。
 
 具体机器配置和当前构建环境见 [artifacts/environment.md](artifacts/environment.md) 与 [specs/001-zynq-triggered-capture/quickstart.md](specs/001-zynq-triggered-capture/quickstart.md)。**Ubuntu 上需要手工配置的全部内容（EDF 检出、AppArmor、代码 clone、SDT/机器配置、`bblayers.conf`/`local.conf`、clangd 数据库、构建命令与产物）见 [docs/edf-ubuntu-setup.md](docs/edf-ubuntu-setup.md)。**
 
-### 5. 上板验收（有板时）
+### 5. 云端 / 自托管构建（推荐）
+
+不需要本地保留 `build/`，也不需要手工 `scp` 取镜像：
+
+- **GitHub Actions（自托管 runner）**：`Actions → Build EDF image (self-hosted) → Run workflow`。runner 在 Ubuntu VM 上执行 `bitbake edf-linux-disk-image` 与 `MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts`，上传 artifact `zcap-edf-<run_number>`（含 `.wic.xz`、`boot.bin`、`SHA256SUMS`）；填写 `release_tag` 时会附到已有 GitHub Release。
+- **轻量托管 CI**：push/PR 自动运行 `tests/test_host.py`、`tests/test_window.c`、`tests/test_terminal.c` 编译检查（不产出镜像）。
+- **固定版本烧录产物**：直接下载 [Latest Release](https://github.com/userzbb/undergraduate_design/releases/latest) 的 `.wic.xz` 与 `boot.bin`。
+- 下载到本地到 `build/release/`：`gh run download <RUN_ID> -D build/release`（会生成 `zcap-edf-<n>/` 子目录）。runner 注册、路径和触发说明见 [docs/ci.md](docs/ci.md)。
+
+### 6. 上板验收（有板时）
 
 按 [quickstart.md](specs/001-zynq-triggered-capture/quickstart.md) 执行：
 
@@ -170,7 +179,7 @@ MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
 - 注入板端过载和接收中断，核对故障分类及 5 秒内恢复；
 - 连续运行至少 60 秒，归档吞吐、CPU 和计数证据到 `artifacts/us1/`、`artifacts/us2/`、`artifacts/us3/`。
 
-实板已验证 SD 启动、串口登录、`/dev/zcap0`、PHY 地址 3 与网口直连 ping 通；四项验收结果已记录在 `artifacts/us1/`、`artifacts/us2/`、`artifacts/us3/`（详见 `artifacts/verification.md`）。最终包含驱动恢复修复的镜像需重建并复烧确认。
+实板已验证 SD 启动、串口登录、`/dev/zcap0`、PHY 地址 3 与网口直连 ping 通；四项验收结果已记录在 `artifacts/us1/`、`artifacts/us2/`、`artifacts/us3/`（详见 `artifacts/verification.md`）。包含驱动恢复修复的最终镜像已重建并发布到 `v1.1.0-board-verified`；旧本地 `build/` 已清理，后续从 Release/CI 产物烧录。
 
 ## Spec Kit SDD 流程
 

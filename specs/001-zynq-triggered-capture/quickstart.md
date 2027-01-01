@@ -86,6 +86,21 @@ EOF
 
 在 Windows 使用 SDTGen 2026.2 从带 bitstream 的 XSA 生成 SDT，纳入 `linux/image/zcap-system.dtsi`。在 Ubuntu 上 `git clone` 本仓库到 `~/Projects/undergraduate_design`（勿把源码拷进 EDF 目录），把 `linux/image/meta-zcap` 加入 EDF 的 `conf/bblayers.conf`，并在 `conf/local.conf` 设置 `MACHINE ??= "amd-cortexa9thf-neon-common"` 与 `IMAGE_INSTALL:append:amd-cortexa9thf-neon-common = " zcap"`。在 EDF 环境生成板卡机器配置；用板卡机器构建启动产物，用 Cortex-A9 通用机器构建根文件系统。登记镜像、内核、XSA、工具版本和 PS7 板级配置来源；本机已做的配置清单见 [artifacts/environment.md](../../artifacts/environment.md#edf-构建配置ubuntu-侧不在-git-中)。 [镜像构建目标](../../README.md#4-linux-镜像)
 
+**推荐使用 CI/Release，不在本地保留 `build/`：**
+
+1. GitHub 仓库 `Actions → Build EDF image (self-hosted) → Run workflow`（或 `gh workflow run build-image.yml --ref main`）；runner 在 Ubuntu VM 上执行 `bitbake edf-linux-disk-image` 和 `MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts`。
+2. 下载 artifact `zcap-edf-<run_number>`（包含 `.wic.xz`、`boot.bin`、`SHA256SUMS`）：
+
+```powershell
+gh run download <RUN_ID> -D build/release
+# 产物在 build/release/zcap-edf-<n>/
+xz -d build\release\zcap-edf-<n>\edf-linux-disk-image-amd-cortexa9thf-neon-common.rootfs.wic.xz
+```
+
+固定版本可直接下载 [v1.1.0-board-verified](https://github.com/userzbb/undergraduate_design/releases/tag/v1.1.0-board-verified)（最新版见 Releases）。runner 配置见 [docs/ci.md](../../docs/ci.md)。
+
+仅在需要本地诊断时手工构建：
+
 ```bash
 cd ~/Projects/ax7z020-edf-2026.2/sources
 source ./edf-init-build-env build
@@ -93,16 +108,7 @@ bitbake edf-linux-disk-image                                # 默认 MACHINE=amd
 MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
 ```
 
-构建完成后把产物取回到 `build/release/`（已被 `.gitignore` 忽略）：
-
-```powershell
-cd O:\undergraduate_design\build\release
-scp miku@192.168.159.150:'~/Projects/ax7z020-edf-2026.2/sources/build/tmp/deploy/images/amd-cortexa9thf-neon-common/edf-linux-disk-image-amd-cortexa9thf-neon-common.rootfs.wic.xz' .
-scp miku@192.168.159.150:'~/Projects/ax7z020-edf-2026.2/sources/build/tmp/deploy/images/zynq-ax7z020-zcap/boot.bin' .
-xz -d edf-linux-disk-image-amd-cortexa9thf-neon-common.rootfs.wic.xz
-```
-
-用 `.wic` 烧录 MicroSD（SW1 1/2 OFF/OFF，断电拨档）后，还必须把 `build/release/boot.bin` 复制到 SD 卡 FAT 分区根目录并命名 `BOOT.BIN`，否则 BootROM 找不到启动镜像（通用机器镜像不含板级 `BOOT.BIN`）。`boot.bin` 也可用于 QSPI 烧写或 JTAG 一次性启动。
+用 `.wic` 烧录 MicroSD（SW1 1/2 OFF/OFF，断电拨档）后，还必须把同一来源的 `boot.bin`（Release/artifact 中，或本地手工构建的 `build/release/boot.bin`）复制到 SD 卡 FAT 分区根目录并命名 `BOOT.BIN`，否则 BootROM 找不到启动镜像（通用机器镜像不含板级 `BOOT.BIN`）。`boot.bin` 也可用于 QSPI 烧写或 JTAG 一次性启动。
 
 板端经 Mini USB 串口观察 Linux（115200 8N1），默认用户 `amd-edf`，首次串口登录会要求修改密码（root 账户锁定）；镜像 recipe 已内置板端静态地址 `eth0=192.168.7.2/24` 与 Windows 主机 SSH 公钥。电脑设 `以太网=192.168.7.1/24` 后执行 `ping 192.168.7.2`、`ssh amd-edf@192.168.7.2`。板载 KSZ9031 PHY 的 MDIO 地址实测为 **3**（地址 1 无应答）。板端执行 `uname -a`、`ip -br addr`、`lsmod | grep zcap`、`ls -l /dev/zcap0`。 [板卡资料](../../.agents/skills/ax7z020/references/board.md)
 
