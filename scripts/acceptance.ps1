@@ -42,18 +42,18 @@ function Test-OfflineScriptBranches {
                 event = [ordered]@{
                     first_sample = [string]($index - 1); trigger_index = [string]$index; pre = 1; post = 1
                 }
-            } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $eventDir 'status.json') -Encoding utf8
+            } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $eventDir 'status.json') -Encoding ascii
             [System.IO.File]::WriteAllBytes(
                 (Join-Path $eventDir 'capture.bin'),
                 [byte[]](0x00, 0xFC, 0x00, 0x00, 0x00, 0x04, 0x01, 0x00, 0x00, 0xFC, 0x00, 0x00)
             )
         }
         [ordered]@{ reason = 'capture_error'; capture_errors = '1' } |
-            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'overrun/status.json') -Encoding utf8
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'overrun/status.json') -Encoding ascii
         [ordered]@{ missing_frames = 2; capture_errors = 0; tx_errors = 0 } |
-            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'network/compare.json') -Encoding utf8
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'network/compare.json') -Encoding ascii
         [ordered]@{ elapsed_seconds = 1.2 } |
-            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'recovery.json') -Encoding utf8
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'recovery.json') -Encoding ascii
         Test-TriggerEvidence $directory
         Test-RecoveryEvidence $directory
     } finally {

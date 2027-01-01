@@ -102,9 +102,9 @@ scp miku@192.168.159.150:'~/Projects/ax7z020-edf-2026.2/sources/build/tmp/deploy
 xz -d edf-linux-disk-image-amd-cortexa9thf-neon-common.rootfs.wic.xz
 ```
 
-用 `.wic` 烧录 MicroSD（SW1 1/2 OFF/OFF，断电拨档）即可启动；`boot.bin` 用于 QSPI 烧写或 JTAG 一次性启动。
+用 `.wic` 烧录 MicroSD（SW1 1/2 OFF/OFF，断电拨档）后，还必须把 `build/release/boot.bin` 复制到 SD 卡 FAT 分区根目录并命名 `BOOT.BIN`，否则 BootROM 找不到启动镜像（通用机器镜像不含板级 `BOOT.BIN`）。`boot.bin` 也可用于 QSPI 烧写或 JTAG 一次性启动。
 
-板端经 Mini USB 串口观察 Linux，执行 `uname -a`、`ip -br addr`，电脑 `ping <board-ip>`。直连示例使用板 `192.168.7.2/24`、电脑 `192.168.7.1/24`。 [板卡资料](../../.agents/skills/ax7z020/references/board.md)
+板端经 Mini USB 串口观察 Linux（115200 8N1），默认用户 `amd-edf`，首次串口登录会要求修改密码（root 账户锁定）；镜像 recipe 已内置板端静态地址 `eth0=192.168.7.2/24` 与 Windows 主机 SSH 公钥。电脑设 `以太网=192.168.7.1/24` 后执行 `ping 192.168.7.2`、`ssh amd-edf@192.168.7.2`。板载 KSZ9031 PHY 的 MDIO 地址实测为 **3**（地址 1 无应答）。板端执行 `uname -a`、`ip -br addr`、`lsmod | grep zcap`、`ls -l /dev/zcap0`。 [板卡资料](../../.agents/skills/ax7z020/references/board.md)
 
 ## 2. 连续采集 SC-001
 

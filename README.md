@@ -16,11 +16,15 @@
 - 主机接收程序、触发窗口 C 测试、Python 单元测试和验收入口脚本。
 - Git 管理和远程仓库交付；生成物、日志和镜像不纳入 Git。
 
-需要实板的项目当前未执行：
+实板已验证（2027-01-02，AX7Z020 非 B）：
 
-- MicroSD 启动、串口登录和网口连通。
-- 实际 DMA 连续采集、跨 DMA 块触发、故障注入和恢复。
-- 至少 60 秒持续采集及 1 MS/s 吞吐、CPU 占用实测。
+- 补 `BOOT.BIN` 到 SD 卡 FAT 分区后，FSBL → U-Boot → Linux（`6.18.40-xilinx-g85261a88dc95`）正常启动；串口登录用户 `amd-edf`，`zcap` 模块加载、`/dev/zcap0` 创建成功。
+- 网口：实测板载 KSZ9031 PHY 的 MDIO 地址为 **3**（地址 1 无应答），`eth0` 链路 `1 Gbps/Full`；镜像内置 systemd-networkd 静态 IP `192.168.7.2/24` 与 SSH 公钥，电脑 `192.168.7.1/24` 直连 ping 2 ms、SSH 免密登录成功。
+- 修复驱动异常终止：overflow 后 `zcap_finish(abort)` 先写 `CMD_CLEAR` 清空 PL full FIFO，再 `dmaengine_terminate_sync`，同一板子可“正常→overflow→再次采集”。
+- SC-001 PASS：4096 帧 / 1,048,576 样本，缺失 0、重复 0、值错误 0；`zcap stop` 后重开会话 ID 不同、重新从 0 开始。
+- SC-002 PASS：`pulse-index 2047/2048` 均得到 2049 样本事件、触发偏移 1024。
+- SC-003 PASS：板端 `capture_error/overflow`（`capture_errors=1`）、主机丢帧 `missing_frames=1`（`capture_errors=0, tx_errors=0`）、清除后重启首个有效块 0.9812 s。
+- SC-004 PASS：61.0048 s、238,282 帧、999,924 samples/s、缺失 0、板端 CPU busy 21.36%。
 
 详细证据和限制见 [verification.md](artifacts/verification.md) 与 [environment.md](artifacts/environment.md)。
 
@@ -54,7 +58,7 @@ PS7 S_AXI_HP0 <---- DDR -> Linux /dev/zcap0 -> zcap 应用
 | DMA 接收 | AXI DMA S2MM Scatter-Gather，DMA specifier `1` |
 | 中断 | S2MM 完成中断接 PS7 `IRQ_F2P` |
 | 控制台 | UART1，MIO48/49，115200 8N1 |
-| 网口 | PS GEM0，RGMII，板载 KSZ9031RNX，MDIO 地址 1（原理图 straps；上板用 MDIO 复核） |
+| 网口 | PS GEM0，RGMII，板载 KSZ9031RNX，MDIO 地址 3（上板实测；地址 1 无应答） |
 | 设备树节点 | `compatible = "ax7z020,zcap-1.0"`，`dma-names = "rx"` |
 
 ## 文档
@@ -146,12 +150,14 @@ pwsh -File scripts/acceptance.ps1 -Mode offline
 
 1. 用 SDTGen 从带 bitstream 的 XSA 生成 SDT，并加入 `linux/image/zcap-system.dtsi` 设备树片段。
 2. 用 `gen-machine-conf` 生成 `zynq-ax7z020-zcap` 机器配置。
-3. 将本仓库 clone 到 `~/Projects/undergraduate_design`，把 `~/Projects/undergraduate_design/linux/image/meta-zcap` 加入 EDF 的 `conf/bblayers.conf`（配方用相对路径取 `linux/driver`、`linux/app`，三者须同在一个 `linux/` 下）。在 `conf/local.conf` 设置 `MACHINE ??= "amd-cortexa9thf-neon-common"` 与 `IMAGE_INSTALL:append:amd-cortexa9thf-neon-common = " zcap"`；`zcap` 依赖 `zcap-module`，镜像会一并安装驱动。当前机器上的完整配置与命令见 [artifacts/environment.md](artifacts/environment.md#edf-构建配置ubuntu-侧不在-git-中)。按顺序构建：
+3. 将本仓库 clone 到 `~/Projects/undergraduate_design`，把 `~/Projects/undergraduate_design/linux/image/meta-zcap` 加入 EDF 的 `conf/bblayers.conf`（配方用相对路径取 `linux/driver`、`linux/app`，三者须同在一个 `linux/` 下）。在 `conf/local.conf` 设置 `MACHINE ??= "amd-cortexa9thf-neon-common"` 与 `IMAGE_INSTALL:append:amd-cortexa9thf-neon-common = " zcap"`；`zcap` 依赖 `zcap-module`，镜像会一并安装驱动，同时安装板端静态网络配置（`eth0 192.168.7.2/24`，systemd-networkd）和 `/home/amd-edf/.ssh/authorized_keys`（Windows 主机公钥）。当前机器上的完整配置与命令见 [artifacts/environment.md](artifacts/environment.md#edf-构建配置ubuntu-侧不在-git-中)。按顺序构建：
 
 ```bash
 bitbake edf-linux-disk-image                                # 默认 MACHINE=amd-cortexa9thf-neon-common
 MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
 ```
+
+烧录 `.wic` 到 SD 卡后，必须把 `build/release/boot.bin` 复制到 SD 卡 FAT 分区根目录并命名为 `BOOT.BIN`；`edf-linux-disk-image` 使用通用机器，不含板级 `BOOT.BIN`，缺它 BootROM 不会启动。板卡实测 PHY MDIO 地址为 3（设备树片段已改为 `ethernet-phy@3`）。
 
 具体机器配置和当前构建环境见 [artifacts/environment.md](artifacts/environment.md) 与 [specs/001-zynq-triggered-capture/quickstart.md](specs/001-zynq-triggered-capture/quickstart.md)。**Ubuntu 上需要手工配置的全部内容（EDF 检出、AppArmor、代码 clone、SDT/机器配置、`bblayers.conf`/`local.conf`、clangd 数据库、构建命令与产物）见 [docs/edf-ubuntu-setup.md](docs/edf-ubuntu-setup.md)。**
 
@@ -164,7 +170,7 @@ MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
 - 注入板端过载和接收中断，核对故障分类及 5 秒内恢复；
 - 连续运行至少 60 秒，归档吞吐、CPU 和计数证据到 `artifacts/us1/`、`artifacts/us2/`、`artifacts/us3/`。
 
-当前没有实板，因此上述步骤尚未产生板端实测数据。
+实板已验证 SD 启动、串口登录、`/dev/zcap0`、PHY 地址 3 与网口直连 ping 通；四项验收结果已记录在 `artifacts/us1/`、`artifacts/us2/`、`artifacts/us3/`（详见 `artifacts/verification.md`）。最终包含驱动恢复修复的镜像需重建并复烧确认。
 
 ## Spec Kit SDD 流程
 

@@ -1,0 +1,17 @@
+{
+  "capture_errors": 0,
+  "tx_errors": 0,
+  "source_frames": 4096,
+  "dma_frames": 4096,
+  "submitted_frames": 4096,
+  "received_frames": 4096,
+  "missing_frames": 0,
+  "missing_ranges": [],
+  "repeated_frames": 0,
+  "invalid_frames": 0,
+  "ramp_sample_errors": 0,
+  "duration_seconds": 1.053208565,
+  "samples_per_second": 995601.4742436128,
+  "board_cpu_busy_pct": 20.0,
+  "reason": "complete"
+}

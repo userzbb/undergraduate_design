@@ -113,7 +113,7 @@ git status -sb    # 以后同步：git pull / git add -A && git commit && git pu
      --domain-file "$edf_root/sources/sources/meta-xilinx/meta-xilinx-standalone-sdt/conf/domainyaml/zynq-linux-only-base.yaml"
    ```
 
-   产出：`sources/build/conf/machine/zynq-ax7z020-zcap.conf`、`sources/build/conf/dts/zynq-ax7z020-zcap/cortexa9-linux.dts`（SDTGen 已把 `linux/image/zcap-system.dtsi` 合进 SDT，生成结果含 `capture_core`、`ethernet-phy@1`）。
+   产出：`sources/build/conf/machine/zynq-ax7z020-zcap.conf`、`sources/build/conf/dts/zynq-ax7z020-zcap/cortexa9-linux.dts`（SDTGen 已把 `linux/image/zcap-system.dtsi` 合进 SDT，生成结果含 `capture_core`、`ethernet-phy@3`；PHY MDIO 地址已在上板实测为 3）。
 
 ## 7. EDF 配置文件（`sources/build/conf/`，不在 git 中）
 
@@ -187,6 +187,11 @@ MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts   # boot.bin
 | `.wic` / `.wic.xz` | `sources/build/tmp/deploy/images/amd-cortexa9thf-neon-common/edf-linux-disk-image-amd-cortexa9thf-neon-common.rootfs.wic(.xz)` |
 | `zcap.ko`（进 rootfs 的那份） | `sources/build/tmp/work/amd_cortexa9thf_neon_common-amd-linux-gnueabi/zcap-module/1.0/image/usr/lib/modules/6.18.40-xilinx-g85261a88dc95/updates/zcap.ko` |
 | `zcap` 程序 | `sources/build/tmp/work/cortexa9t2hf-neon-amd-linux-gnueabi/zcap/1.0/image/usr/bin/zcap` |
+
+烧录 `.wic` 后还必须把 `boot.bin` 复制到 SD 卡 FAT 分区根目录并命名为 `BOOT.BIN`（Zynq BootROM 只从这里读取启动镜像；通用机器生成的 `.wic` 不含板级 `BOOT.BIN`）。`zcap` recipe 同时安装：
+
+- `/etc/systemd/network/10-eth0-static.network`：`eth0` 静态地址 `192.168.7.2/24`（systemd-networkd 启用）。
+- `/home/amd-edf/.ssh/authorized_keys`：Windows 主机公钥（UID/GID 1000，目录 700，文件 600）。
 
 取回 Windows（脚本见 [quickstart · 镜像与板端启动](../specs/001-zynq-triggered-capture/quickstart.md#镜像与板端启动)）：
 

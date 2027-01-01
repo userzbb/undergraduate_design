@@ -1,0 +1,19 @@
+{
+  "schema":"zcap-status-v1",
+  "session_id":"14918510366047068609",
+  "mode":"ramp",
+  "state":"terminal",
+  "reason":"complete",
+  "detail":"none",
+  "sample_rate_hz":1000000,
+  "start_ns":"192316897707",
+  "end_ns":"193370106272",
+  "source_samples":"1048576",
+  "source_frames":"4096",
+  "dma_frames":"4096",
+  "tx_submitted_frames":"4096",
+  "capture_errors":"0",
+  "tx_errors":"0",
+  "cpu_start":{"total":"38129","idle":"33336"},
+  "cpu_end":{"total":"38314","idle":"33484"}
+}

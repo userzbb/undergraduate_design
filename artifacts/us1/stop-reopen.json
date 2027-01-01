@@ -1,0 +1,17 @@
+{
+  "schema": "zcap-stop-reopen-v1",
+  "first": {
+    "session_id": "7335288174434819099",
+    "reason": "complete",
+    "source_samples": "1007872",
+    "source_frames": "3937"
+  },
+  "reopen": {
+    "session_id": "14159575638825772374",
+    "reason": "complete",
+    "source_samples": "262144",
+    "source_frames": "1024"
+  },
+  "distinct_session": true,
+  "reopen_starts_from_zero": true
+}

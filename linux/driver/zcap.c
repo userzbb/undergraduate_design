@@ -158,6 +158,8 @@ static int zcap_kick_locked(struct zcap_device *zcap)
 
     if (!zcap->rx_enabled || zcap->rx_in_flight || zcap->fault)
         return 0;
+    if (zcap_active(zcap) && (readl(zcap->regs + REG_STATUS) & HW_QUIESCENT))
+        return 0;
     slot = list_first_entry_or_null(&zcap->free_slots, struct zcap_slot, ready);
     if (!slot)
         return 0;
@@ -184,6 +186,11 @@ static void zcap_finish(struct zcap_device *zcap, bool abort)
         if (readl_poll_timeout(zcap->regs + REG_STATUS, status,
                                !(status & HW_ACTIVE), 50, 10000))
             zcap_fault(zcap, ZCAP_FAULT_TIMEOUT);
+        /* Drop the PL stream before resetting DMA; otherwise full frame
+         * slots keep m_axis_tvalid asserted while the channel is aborted
+         * and the next session cannot restart cleanly.
+         */
+        writel(CMD_CLEAR, zcap->regs + REG_COMMAND);
     }
     if (dmaengine_terminate_sync(zcap->rx)) {
         dmaengine_synchronize(zcap->rx);

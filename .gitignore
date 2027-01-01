@@ -7,6 +7,8 @@
 /.srcs/
 /.Xil/
 /.agents/
+/.omp/skills/
+/.claude/
 
 # Ross scratch outputs. Keep the reviewed hardware specification and IP intent.
 /specs/*/hardware/*

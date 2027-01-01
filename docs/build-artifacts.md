@@ -29,7 +29,7 @@ cd O:\undergraduate_design
 | `build/test_window.exe` | `gcc -std=c11 -Wall -Wextra -Werror -Ilinux/app tests/test_window.c linux/app/zcap_window.c -o build/test_window.exe` | 无专用技能（直接使用 gcc） |
 | `build/arm/zcap.o`（驱动） | `make -C linux/driver KERNEL_SRC=<xilinx_v2026.2 内核树> ARCH=arm CROSS_COMPILE=arm-amd-linux-gnueabi-` | 无专用技能（直接使用交叉工具链） |
 | `build/arm/zcap`（应用） | `make -C linux/app CC=arm-amd-linux-gnueabi-gcc` | 无专用技能（直接使用交叉工具链） |
-| `build/release/*.wic`、`build/release/boot.bin` | 在 Ubuntu 构建机执行 EDF 构建（见 quickstart“镜像与板端启动”），再 `scp` 取回 | `esw-gen-machine-conf`、`esw-yocto-build` |
+| `build/release/*.wic`、`build/release/boot.bin` | 在 Ubuntu 构建机执行 EDF 构建（见 quickstart“镜像与板端启动”），再 `scp` 取回；烧录 `.wic` 后须把 `boot.bin` 复制为 SD 卡 FAT 分区的 `BOOT.BIN` | `esw-gen-machine-conf`、`esw-yocto-build` |
 | `build/edf-tools/` | 从技能目录复制脚本 | `esw-yocto-source-setup`、`esw-yocto-build` |
 | `build/revision-baseline/` | Vivado 版本控制基线快照 | `vivado-revision-control` |
 

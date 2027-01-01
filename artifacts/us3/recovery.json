@@ -1,0 +1,9 @@
+{
+  "schema": "zcap-recovery-v1",
+  "elapsed_seconds": 0.9812006950378418,
+  "restart_command": "zcap run --mode ramp --samples 1048576 --dest 192.168.7.1:5000 --out /tmp/zcap-restart",
+  "first_frame_epoch_s": 1798821413.6604145,
+  "proxy_frames": 4096,
+  "board_stdout_tail": "session=14918510366047068609 reason=complete",
+  "board_rc": 0
+}
