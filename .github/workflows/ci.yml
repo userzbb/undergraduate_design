@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Host protocol tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Trigger window C test
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Ilinux/app \
+            tests/test_window.c linux/app/zcap_window.c -o /tmp/test_window
+          /tmp/test_window
+
+      - name: Compile board terminal regression test
+        run: |
+          if [ -f tests/test_terminal.c ]; then
+            gcc -std=c11 -Wall -Wextra \
+              tests/test_terminal.c -o /tmp/test_terminal
+          else
+            echo "tests/test_terminal.c not present; skipped"
+          fi
