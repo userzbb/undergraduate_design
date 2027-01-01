@@ -9,6 +9,7 @@
 /.agents/
 /.omp/skills/
 /.claude/
+/thesis/
 
 # Ross scratch outputs. Keep the reviewed hardware specification and IP intent.
 /specs/*/hardware/*
