@@ -43,7 +43,7 @@ jobs:
       - name: Build .wic and boot.bin
         shell: bash
         run: |
-          set -euo pipefail
+          set -eo pipefail
           cd "$ZC_SOURCES"
           source ./edf-init-build-env build
           bitbake edf-linux-disk-image
