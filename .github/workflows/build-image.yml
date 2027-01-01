@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: [self-hosted, linux, x64, zcap-edf]
+    runs-on: [self-hosted, Linux, X64, zcap-edf]
     timeout-minutes: 90
     env:
       ZC_SOURCES: /home/miku/Projects/ax7z020-edf-2026.2/sources
