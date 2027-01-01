@@ -24,6 +24,18 @@ jobs:
     runs-on: [self-hosted, Windows, X64, zcap-vivado]
     timeout-minutes: 60
     steps:
+      - name: Ensure GitHub SSH host key for git checkout
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sshDir = Join-Path $env:USERPROFILE '.ssh'
+          New-Item -ItemType Directory -Force $sshDir | Out-Null
+          $kh = Join-Path $sshDir 'known_hosts'
+          $existing = if (Test-Path $kh) { Get-Content $kh -Raw } else { '' }
+          if ($existing -notmatch '(?m)^github\.com\s') {
+            Add-Content -Path $kh -Value 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
+          }
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref != '' && inputs.ref || github.ref }}
