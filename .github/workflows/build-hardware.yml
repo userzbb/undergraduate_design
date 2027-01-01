@@ -24,16 +24,20 @@ jobs:
     runs-on: [self-hosted, Windows, X64, zcap-vivado]
     timeout-minutes: 60
     steps:
-      - name: Ensure GitHub SSH host key for git checkout
+      - name: Temporarily disable SSH URL rewrite for token checkout
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $sshDir = Join-Path $env:USERPROFILE '.ssh'
-          New-Item -ItemType Directory -Force $sshDir | Out-Null
-          $kh = Join-Path $sshDir 'known_hosts'
-          $existing = if (Test-Path $kh) { Get-Content $kh -Raw } else { '' }
-          if ($existing -notmatch '(?m)^github\.com\s') {
-            Add-Content -Path $kh -Value 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
+          $cfg = Join-Path $env:USERPROFILE '.gitconfig'
+          $marker = Join-Path $env:RUNNER_TEMP 'zcap-gitconfig-restore'
+          Remove-Item $marker -ErrorAction SilentlyContinue
+          if (Test-Path $cfg) {
+            $val = & git config --file $cfg --get-all 'url.git@github.com:.insteadOf' 2>$null
+            if ($LASTEXITCODE -eq 0 -and $val) {
+              & git config --file $cfg --unset-all 'url.git@github.com:.insteadOf'
+              if ($LASTEXITCODE -ne 0) { throw 'failed to unset insteadOf' }
+              Set-Content -Path $marker -Value '1' -Encoding ascii
+            }
           }
 
       - uses: actions/checkout@v4
@@ -59,16 +63,39 @@ jobs:
             throw 'build/vivado/zcap_routed.xsa was not produced'
           }
 
+      - name: Generate SDT from routed XSA
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $gen = Join-Path $env:USERPROFILE '.config\magpie\library\skills\esw-xsa-to-sdt\scripts\gen_sdt.sh'
+          if (-not (Test-Path $gen)) { throw "SDTGen wrapper not found: $gen" }
+          $git = (Get-Command git).Source
+          $gitRoot = Split-Path (Split-Path $git -Parent) -Parent
+          $bash = Join-Path $gitRoot 'bin\bash.exe'
+          if (-not (Test-Path $bash)) { $bash = 'C:\Program Files\Git\bin\bash.exe' }
+          $drive = $gen.Substring(0, 1).ToLower()
+          $genUnix = '/' + $drive + ($gen.Substring(2) -replace '\\', '/')
+          & $bash $genUnix 'build/vivado/zcap_routed.xsa' --outdir 'build/sdt-routed' --custom-dts 'linux/image/zcap-system.dtsi'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path build/sdt-routed/zcap_routed.bit)) {
+            throw 'build/sdt-routed/zcap_routed.bit was not produced'
+          }
+
       - name: Collect bitstream artifacts
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item build/vivado/zcap_routed.xsa dist/zcap_routed.xsa
+          if (Test-Path build/vivado/zcap.xsa) {
+            Copy-Item build/vivado/zcap.xsa dist/zcap.xsa
+          }
           $bit = 'build/vivado/zcap.runs/impl_1/zcap_wrapper.bit'
           if (Test-Path $bit) {
             Copy-Item $bit dist/zcap_wrapper.bit
           }
+          Copy-Item hardware/bd/zcap_bd.tcl dist/zcap_bd.tcl
+          tar.exe -czf dist/sdt-boot.tar.gz -C build/sdt-routed .
           Get-ChildItem dist -File |
             ForEach-Object {
               $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
@@ -84,6 +111,25 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload SDT artifact for Ubuntu build
+        uses: actions/upload-artifact@v4
+        with:
+          name: zcap-sdt
+          path: dist/sdt-boot.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Restore git URL rewrite
+        if: always()
+        shell: powershell
+        run: |
+          $marker = Join-Path $env:RUNNER_TEMP 'zcap-gitconfig-restore'
+          if (Test-Path $marker) {
+            $cfg = Join-Path $env:USERPROFILE '.gitconfig'
+            & git config --file $cfg --add 'url.git@github.com:.insteadOf' 'https://github.com/'
+            Remove-Item $marker -ErrorAction SilentlyContinue
+          }
 
       - name: Upload to existing release
         if: ${{ inputs.release_tag != '' }}

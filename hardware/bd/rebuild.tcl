@@ -40,4 +40,10 @@ if {$build_bitstream} {
     set xsa [file join $output zcap_routed.xsa]
     write_hw_platform -fixed -include_bit -file $xsa
     puts "ZCAP_XSA: $xsa"
+    set xsa_plain [file join $output zcap.xsa]
+    if {[catch {write_hw_platform -fixed -file $xsa_plain} err]} {
+        puts "WARNING: could not write $xsa_plain: $err"
+    } else {
+        puts "ZCAP_XSA_PLAIN: $xsa_plain"
+    }
 }

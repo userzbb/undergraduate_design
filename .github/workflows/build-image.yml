@@ -11,6 +11,10 @@ on:
         description: Optional existing GitHub release tag to attach assets to
         required: false
         default: ''
+      hardware_run_id:
+        description: Optional hardware workflow run ID whose zcap-sdt artifact updates SDT/machine config
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -39,6 +43,33 @@ jobs:
           mkdir -p "$ZC_PROJECT/linux"
           rsync -a --delete --exclude '.git' \
             "$GITHUB_WORKSPACE/linux/" "$ZC_PROJECT/linux/"
+
+      - name: Download SDT from hardware workflow
+        if: ${{ inputs.hardware_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: zcap-sdt
+          run-id: ${{ inputs.hardware_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: sdt-download
+
+      - name: Apply SDT and regenerate board machine config
+        if: ${{ inputs.hardware_run_id != '' }}
+        shell: bash
+        run: |
+          set -eo pipefail
+          EDF_ROOT="$(dirname "$ZC_SOURCES")"
+          test -f sdt-download/sdt-boot.tar.gz
+          rm -rf "$EDF_ROOT/sdt-boot"
+          mkdir -p "$EDF_ROOT/sdt-boot"
+          tar -xzf sdt-download/sdt-boot.tar.gz -C "$EDF_ROOT/sdt-boot"
+          cd "$ZC_SOURCES"
+          source ./edf-init-build-env build
+          aa-exec -p zcap-edf-bitbake -- gen-machine-conf \
+            --hw-description "$EDF_ROOT/sdt-boot" \
+            --machine-name zynq-ax7z020-zcap \
+            --add-config CONFIG_SUBSYSTEM_BOOTMODE_5=y parse-sdt \
+            --domain-file "$ZC_SOURCES/sources/sources/meta-xilinx/meta-xilinx-standalone-sdt/conf/domainyaml/zynq-linux-only-base.yaml"
 
       - name: Build .wic and boot.bin
         shell: bash
