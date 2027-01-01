@@ -166,6 +166,7 @@ MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
 不需要本地保留 `build/`，也不需要手工 `scp` 取镜像：
 
 - **GitHub Actions（自托管 runner）**：`Actions → Build EDF image (self-hosted) → Run workflow`。runner 在 Ubuntu VM 上执行 `bitbake edf-linux-disk-image` 与 `MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts`，上传 artifact `zcap-edf-<run_number>`（含 `.wic.xz`、`boot.bin`、`SHA256SUMS`）；填写 `release_tag` 时会附到已有 GitHub Release。
+- **Vivado 自托管运行（Windows）**：`Actions → Build hardware bitstream (self-hosted Windows) → Run workflow` 生成 `zcap_routed.xsa` / 原始 `.bit` artifact；runner 需装 Vivado 2026.2 与标签 `self-hosted, Windows, X64, zcap-vivado`。
 - **轻量托管 CI**：push/PR 自动运行 `tests/test_host.py`、`tests/test_window.c`、`tests/test_terminal.c` 编译检查（不产出镜像）。
 - **固定版本烧录产物**：直接下载 [Latest Release](https://github.com/userzbb/undergraduate_design/releases/latest) 的 `.wic.xz` 与 `boot.bin`。
 - 下载到本地到 `build/release/`：`gh run download <RUN_ID> -D build/release`（会生成 `zcap-edf-<n>/` 子目录）。runner 注册、路径和触发说明见 [docs/ci.md](docs/ci.md)。

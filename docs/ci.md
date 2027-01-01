@@ -75,3 +75,33 @@ GitHub 仓库 **Actions → Build EDF image (self-hosted) → Run workflow**：
 - `release_tag`：可选，已有 Release 的 tag；留空只上传 artifact。
 
 注意：runner 必须已开机且 `VCU`/VM 电源、Vivado 许可证、EDF 下载缓存可用；同机 `bitbake` 默认按仓库串行执行（`concurrency` 已在 workflow 中限制同一 ref）。
+
+## 3. Windows 自托管 runner：Vivado bitstream / XSA
+
+`.github/workflows/build-hardware.yml` 在已安装 **Vivado 2026.2** 的 Windows 主机上运行，runner 标签：
+
+```text
+self-hosted, Windows, X64, zcap-vivado
+```
+
+注册 runner（管理员或普通用户均可，普通用户模式关闭窗口会停止；长期使用请用管理员安装为服务）：
+
+1. 仓库 **Settings → Actions → Runners → New self-hosted runner**，选择 Windows x64，下载 `actions-runner-win-x64-*.zip` 并获取 token。
+2. 解压到短路径（如 `C:\actions-runner-zcap`），执行：
+
+```powershell
+cd C:\actions-runner-zcap
+.\config.cmd --url https://github.com/userzbb/undergraduate_design `
+  --token <RUNNER_TOKEN> --name zcap-vivado-win11 `
+  --labels self-hosted,Windows,X64,zcap-vivado --unattended --replace
+.\run.cmd
+```
+
+3. 确认 `vivado` 在系统 PATH（`Get-Command vivado`），且 Vivado 2026.2 许可证可用；工作区建议使用短路径，避免 IP cache 路径过长。
+4. 手动触发 `Actions → Build hardware bitstream (self-hosted Windows) → Run workflow`：
+   - checkout 指定 ref；
+   - 清理 `build/vivado`，执行 `vivado -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream`；
+   - 上传 artifact `zcap-hardware-<run_number>`，包含 `zcap_routed.xsa`（内嵌 bitstream）、可选 `zcap_wrapper.bit`、`SHA256SUMS`；
+   - 填 `release_tag` 可覆盖更新该 Release 的硬件资产。
+
+**注意**：硬件 workflow 不会自动修改 Ubuntu runner 的 SDT/机器配置；RTL 改动并生成新 XSA 后，仍需在 Ubuntu 侧重生成 SDT/`zynq-ax7z020-zcap` 机器配置并重新构建 `boot.bin`（或先触发硬件 workflow 得到 XSA 后按 `docs/edf-ubuntu-setup.md` §6/§9 更新），再重新触发 `.wic`/`boot.bin` 构建。

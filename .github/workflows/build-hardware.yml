@@ -1,0 +1,84 @@
+name: Build hardware bitstream (self-hosted Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref (branch, tag or SHA) to build
+        required: false
+        default: ''
+      release_tag:
+        description: Optional existing GitHub release tag to attach zcap_routed.xsa / raw bitstream to
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zcap-vivado-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  vivado:
+    runs-on: [self-hosted, Windows, X64, zcap-vivado]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref != '' && inputs.ref || github.ref }}
+          fetch-depth: 1
+
+      - name: Build routed XSA with Vivado 2026.2
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path build/vivado) {
+            Remove-Item -Recurse -Force build/vivado
+          }
+          $vivado = Get-Command vivado -ErrorAction Stop
+          Write-Host "Using Vivado: $($vivado.Source)"
+          & $vivado.Source -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+          if (-not (Test-Path build/vivado/zcap_routed.xsa)) {
+            throw 'build/vivado/zcap_routed.xsa was not produced'
+          }
+
+      - name: Collect bitstream artifacts
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build/vivado/zcap_routed.xsa dist/zcap_routed.xsa
+          $bit = 'build/vivado/zcap.runs/impl_1/zcap_wrapper.bit'
+          if (Test-Path $bit) {
+            Copy-Item $bit dist/zcap_wrapper.bit
+          }
+          Get-ChildItem dist -File |
+            ForEach-Object {
+              $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+              "{0}  {1}" -f $hash, $_.Name
+            } |
+            Set-Content dist/SHA256SUMS -Encoding ascii
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zcap-hardware-${{ github.run_number }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload to existing release
+        if: ${{ inputs.release_tag != '' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" >/dev/null
+          gh release upload "$TAG" dist/* --clobber
