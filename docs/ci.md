@@ -63,7 +63,10 @@ Install and verify:
    full path of `vivado.bat`/`vivado`. The workflow needs batch mode and XSim.
 3. EDF/Vitis 2026.2 `sdtgen` on `PATH` (command `sdtgen`) or set
    `AUDIO_SDTGEN_BIN` to its full path. The workflow calls
-   `sdtgen -xsa build/vivado/audio_routed.xsa -dir build/sdt`.
+   `sdtgen scripts/gen_sdt.tcl -xsa_path <xsa> -outdir build/sdt
+   -user_dts linux/image/meta-audio/recipes-bsp/audio-dts/files/audio-board.dtsi`
+   and verifies the SDT includes `audio-board.dtsi` with `ethernet-phy@3` and
+   `phy-handle`.
 4. PowerShell 7 (`pwsh.exe`) on `PATH`; the workflow runs
    `pwsh -NoProfile -File scripts/sim-pl.ps1` as the XSim `audio_ctrl`
    LED/register gate.
@@ -81,7 +84,8 @@ The hardware job order: `scripts/sim-pl.ps1` (audio_ctrl XSim gate) →
 under `build/hls/audio_dsp_core/hls/impl/ip`) → `scripts/sim-hw-dsp-wrap.ps1`
 (audio_dsp wrapper XSim protocol gate) → `hardware/bd/rebuild.tcl --bitstream`
 (integrates `audio_dsp_top` + exported HLS core, AXI DMA, exports XSA and
-timing/utilization reports) → `sdtgen` (SDT). The HLS step needs Vitis 2026.2
+timing/utilization reports) → `sdtgen scripts/gen_sdt.tcl -user_dts
+audio-board.dtsi` (SDT with GEM0 PHY@3 nodes). The HLS step needs Vitis 2026.2
 HLS: set repository variable `AUDIO_VITIS` to the Vitis install dir (or put
 `v++.bat` on `PATH`); the script falls back to `F:\AMDDesignTools\2026.2\Vitis`
 when `AUDIO_VITIS` is unset.
@@ -104,10 +108,17 @@ Install and prepare:
    - `bblayers.conf` includes this repository's
      `linux/image/meta-audio` layer (add with
      `bitbake-layers add-layer <repo>/linux/image/meta-audio`).
-   - The machine configuration was generated from the hardware SDT
-     (`sdtgen` then `gen-machine-conf parse-sdt`), including the
-     `audio-board.dtsi` PHY-3 settings as described in
-     `linux/image/meta-audio/recipes-bsp/audio-dts/README.md`.
+   - A bootstrap machine configuration exists for `AUDIO_BOARD_MACHINE`
+     (`conf/machine/<machine>.conf`); it is generated once from an SDT with
+     `gen-machine-conf parse-sdt`. The hardware SDT already includes
+     `audio-board.dtsi` (GEM0 PHY@3); `build-image.yml` refreshes the machine
+     configuration before every build by copying the resolved SDT into the
+     `SDT_URI` directory recorded in `conf/machine/<machine>.conf` and rerunning
+     `gen-machine-conf --force parse-sdt` with
+     `CONFIG_SUBSYSTEM_BOOTMODE_5=y` and the Zynq Linux domain file (found in
+     the active `meta-xilinx-standalone-sdt` layer, or set `AUDIO_DOMAIN_FILE`).
+     The workflow then checks both generated DTS files contain
+     `ethernet-phy@3` and `phy-handle`.
    - `MACHINE` can be overridden from the environment
      (`AUDIO_BOARD_MACHINE`).
    - `linux/image/meta-audio/conf/layer.conf` must list the core series of the
@@ -136,6 +147,7 @@ Configure under **Settings → Secrets and variables → Actions → Variables**
 | `AUDIO_PROJECT` | **Yes** | build-image | Path to the prepared EDF BitBake project directory; workflow fails clearly when empty/missing |
 | `AUDIO_BOARD_MACHINE` | **Yes** | build-image | Yocto `MACHINE` value generated for the AX7Z020 board |
 | `AUDIO_SDT_DIR` | No | build-image | Existing SDT directory used when `hardware_run_id` is empty and `build/sdt` has no files |
+| `AUDIO_DOMAIN_FILE` | No | build-image | Override for the Zynq Linux domain YAML used by `gen-machine-conf`; when unset the workflow finds `conf/domainyaml/zynq-linux-only-base.yaml` under the active `meta-xilinx-standalone-sdt` layer |
 
 `github.token` is used with job permissions `contents: write` (optional
 release upload) and `actions: read` (downloading `audio-sdt` from a hardware
@@ -160,8 +172,12 @@ The workflow steps are:
   into the layer; no model files are staged).
 - Resolve SDT (`gh run download <hardware_run_id> -n audio-sdt -D build/sdt` or
   reuse existing).
-- Source `AUDIO_EDF_SOURCES`, `cd "$AUDIO_PROJECT"`, then
-  `bitbake edf-linux-disk-image` and
+- Source `AUDIO_EDF_SOURCES`, `cd "$AUDIO_PROJECT"`, sync `build/sdt` into the
+  `SDT_URI` path recorded in `conf/machine/$AUDIO_BOARD_MACHINE.conf`, and rerun
+  `gen-machine-conf --force parse-sdt --domain-file <zynq-linux-only-base.yaml>`
+  so the machine configuration and both DTS files match the downloaded SDT
+  (they must contain `ethernet-phy@3` and `phy-handle`).
+- Build `bitbake edf-linux-disk-image` and
   `MACHINE="$AUDIO_BOARD_MACHINE" bitbake packagegroup-boot-artifacts`.
 - Collect the newest `*.wic.xz` and `boot.bin` from under `AUDIO_PROJECT`;
   rename the boot binary to uppercase `BOOT.BIN`; generate `SHA256SUMS`.

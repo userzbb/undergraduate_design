@@ -81,12 +81,17 @@ jobs:
           & $cmd.Source -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Generate SDT from XSA
+      - name: Generate SDT from XSA with board DTSI
         shell: pwsh
         run: |
           $xsa = 'build/vivado/audio_routed.xsa'
           if (-not (Test-Path $xsa)) {
             Write-Error "Expected XSA not produced: $xsa"
+            exit 1
+          }
+          $board_dtsi = 'linux/image/meta-audio/recipes-bsp/audio-dts/files/audio-board.dtsi'
+          if (-not (Test-Path $board_dtsi)) {
+            Write-Error "Board DTSI not found: $board_dtsi"
             exit 1
           }
           $sdtgen = if ($env:AUDIO_SDTGEN_BIN) { $env:AUDIO_SDTGEN_BIN } else { 'sdtgen' }
@@ -96,8 +101,26 @@ jobs:
             exit 1
           }
           New-Item -ItemType Directory -Force -Path build/sdt | Out-Null
-          & $cmd.Source -xsa $xsa -dir build/sdt
+          $root = (Get-Location).Path.Replace('\', '/')
+          & $cmd.Source "$root/scripts/gen_sdt.tcl" -xsa_path "$root/$xsa" -outdir "$root/build/sdt" -user_dts "$root/$board_dtsi"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path 'build/sdt/system-top.dts')) {
+            Write-Error 'SDT generation failed: build/sdt/system-top.dts is missing'
+            exit 1
+          }
+          if ((Get-Content 'build/sdt/system-top.dts' -Raw) -notmatch 'audio-board\.dtsi') {
+            Write-Error 'SDT system-top.dts does not include audio-board.dtsi'
+            exit 1
+          }
+          if (-not (Test-Path 'build/sdt/audio-board.dtsi')) {
+            Write-Error 'SDT did not copy audio-board.dtsi'
+            exit 1
+          }
+          $sdt_text = Get-Content 'build/sdt/audio-board.dtsi' -Raw
+          if ($sdt_text -notmatch 'ethernet-phy@3' -or $sdt_text -notmatch 'phy-handle') {
+            Write-Error 'SDT audio-board.dtsi is missing the GEM0 PHY@3 node or phy-handle'
+            exit 1
+          }
           Compress-Archive -Path build/sdt -DestinationPath build/vivado/audio-sdt.zip -Force
 
       - name: Verify hardware outputs

@@ -208,55 +208,62 @@ cd /home/miku/Projects/ax7z020-edf-2026.2/sources
 
 ### 3.5 SDT + machine configuration regeneration
 
-`build-hardware.yml` runs plain `sdtgen -xsa build/vivado/audio_routed.xsa -dir
-build/sdt`; unlike the old zcap generator wrapper it does **not** inject a
-custom DTSI, so the SDT artifact has no GEM0 PHY-3 nodes. The board fragment
-`linux/image/meta-audio/recipes-bsp/audio-dts/files/audio-board.dtsi` must be
-merged into the SDT before `gen-machine-conf`:
+`build-hardware.yml` runs `scripts/gen_sdt.tcl` through `sdtgen` with
+`-user_dts linux/image/meta-audio/recipes-bsp/audio-dts/files/audio-board.dtsi`
+(the driver equivalent to the skill's `gen_sdt.sh --custom-dts` /
+`gen_sdt.tcl -user_dts`). The artifact already contains the board DTSI copy,
+`#include "audio-board.dtsi"` in `system-top.dts`, and the GEM0
+`ethernet-phy@3` / `phy-handle` nodes; the workflow fails if any is missing.
+No manual edit of the SDT is needed.
+
+`build-image.yml` keeps the machine configuration in sync automatically: after
+sourcing `AUDIO_EDF_SOURCES` it reads the `SDT_URI` directory from
+`$AUDIO_PROJECT/conf/machine/$AUDIO_BOARD_MACHINE.conf`, rsyncs the resolved SDT
+(`build/sdt`) there, reruns `gen-machine-conf --force parse-sdt` with
+`CONFIG_SUBSYSTEM_BOOTMODE_5=y` and the Zynq Linux domain file, then checks both
+generated DTS files for `ethernet-phy@3` and `phy-handle` before BitBake.
+The domain file is taken from `AUDIO_DOMAIN_FILE` when set, otherwise from
+`<layer>/conf/domainyaml/zynq-linux-only-base.yaml` in the active
+`meta-xilinx-standalone-sdt` layer (`bitbake-layers show-layers`).
+
+Manual equivalent (same commands the workflows run; `$AUDIO_EDF_SOURCES`,
+`$AUDIO_PROJECT`, `$AUDIO_BOARD_MACHINE` from the repository variables):
 
 ```bash
-E=/home/miku/Projects/ax7z020-edf-2026.2
-# audio-sdt artifact extracted to $E/sdt-audio (contains system-top.dts, zynq-7000.dtsi, ...)
-cp linux/image/meta-audio/recipes-bsp/audio-dts/files/audio-board.dtsi "$E/sdt-audio/"
-echo '#include "audio-board.dtsi"' >> "$E/sdt-audio/system-top.dts"
-```
-
-Then regenerate the machine config (same command that produced the working
-zcap machine, with the new SDT dir):
-
-```bash
-cd /home/miku/Projects/ax7z020-edf-2026.2/sources
-. ./edf-init-build-env build
-gen-machine-conf --hw-description /home/miku/Projects/ax7z020-edf-2026.2/sdt-audio \
-  --machine-name zynq-ax7z020-zcap \
-  --add-config CONFIG_SUBSYSTEM_BOOTMODE_5=y parse-sdt \
-  --domain-file /home/miku/Projects/ax7z020-edf-2026.2/sources/sources/meta-xilinx/meta-xilinx-standalone-sdt/conf/domainyaml/zynq-linux-only-base.yaml
+# audio-sdt artifact extracted to build/sdt (contains system-top.dts, audio-board.dtsi, audio_routed.bit, ...)
+source "$AUDIO_EDF_SOURCES"
+cd "$AUDIO_PROJECT"
+machine_conf="$AUDIO_PROJECT/conf/machine/$AUDIO_BOARD_MACHINE.conf"
+sdt_dir="$(sed -n 's/^SDT_URI = "file:\/\/\(.*\)"/\1/p' "$machine_conf" | head -n 1)"
+rsync -a --delete "$OLDPWD/build/sdt/" "$sdt_dir/"
+domain_file="${AUDIO_DOMAIN_FILE:-$(find "$(dirname "$AUDIO_PROJECT")" -path '*/meta-xilinx-standalone-sdt/conf/domainyaml/zynq-linux-only-base.yaml' -print -quit)}"
+gen-machine-conf --hw-description "$sdt_dir" \
+  --machine-name "$AUDIO_BOARD_MACHINE" \
+  --add-config CONFIG_SUBSYSTEM_BOOTMODE_5=y --force parse-sdt \
+  --domain-file "$domain_file"
 ```
 
 - Outputs: `conf/machine/<machine>.conf`, `conf/machine/include/<machine>/`,
   `conf/dts/<machine>/{cortexa9-linux.dts,<machine>-cortexa9-fsbl.dts}`; both
-  DTS files must contain the `ethernet-phy@3` node and `phy-handle` after the
-  fragment is included.
-- The machine name `zynq-ax7z020-zcap` is kept so the existing sstate cache
-  stays valid (rebuild ≈ 6–10 min instead of a full kernel/rootfs rebuild).
-- `SDT_URI` in the generated machine `.conf` points at the SDT directory used
-  above.
+  DTS files must contain the `ethernet-phy@3` node and `phy-handle`.
+- The machine name is kept unchanged so the existing sstate cache stays valid
+  (incremental rebuild instead of a full kernel/rootfs rebuild).
+- `SDT_URI` in the generated machine `.conf` points at the SDT directory staged
+  above. Back up `conf/machine/`, `conf/dts/` and the previous SDT directory
+  before regenerating if a rollback point is needed.
 
 Manual equivalent of the workflow's BitBake step:
 
 ```bash
-cd /home/miku/Projects/ax7z020-edf-2026.2/sources
-. ./edf-init-build-env build
-cd /home/miku/Projects/ax7z020-edf-2026.2/sources/build
-MACHINE=zynq-ax7z020-zcap bitbake edf-linux-disk-image
-MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
+cd "$AUDIO_PROJECT"
+MACHINE="$AUDIO_BOARD_MACHINE" bitbake edf-linux-disk-image
+MACHINE="$AUDIO_BOARD_MACHINE" bitbake packagegroup-boot-artifacts
 ```
 
-Newest outputs live under
-`build/tmp/deploy/images/amd-cortexa9thf-neon-common/*.wic.xz` and
-`build/tmp/deploy/images/zynq-ax7z020-zcap/boot.bin`; the workflow copies the
-newest `*.wic.xz` and `boot.bin` (renamed `BOOT.BIN`) into its `audio-edf-<run_number>`
-artifact with `SHA256SUMS`.
+Newest outputs live under `$(bitbake-getvar --value DEPLOY_DIR_IMAGE)`, e.g.
+`edf-linux-disk-image-<machine>.wic.xz` and `boot.bin`; the workflow copies the
+newest `*.wic.xz` and `boot.bin` (renamed `BOOT.BIN`) into its
+`audio-edf-<run_number>` artifact with `SHA256SUMS`.
 
 ## 4. GitHub repository configuration
 
@@ -273,6 +280,7 @@ existing runners; secrets are not used by these workflows):
 | `AUDIO_VIVADO_BIN` | unset — `vivado` is on `PATH` |
 | `AUDIO_SDTGEN_BIN` | unset — `sdtgen` is on `PATH` |
 | `AUDIO_SDT_DIR` | unset — SDT comes from `hardware_run_id` |
+| `AUDIO_DOMAIN_FILE` | unset — workflow finds `zynq-linux-only-base.yaml` in the active `meta-xilinx-standalone-sdt` layer |
 
 ## 5. End-to-end image pipeline (manual dispatch order)
 
@@ -281,7 +289,7 @@ existing runners; secrets are not used by these workflows):
 gh workflow run build-hardware.yml --ref main
 gh run list --workflow=build-hardware.yml --limit 1          # note the run ID
 
-# 2. SDT -> machine config on the Ubuntu VM (section 3.5) once step 1 succeeded
+# 2. SDT -> machine config: build-image.yml refreshes it from the downloaded SDT (section 3.5)
 
 # 3. Image: audio-noded + BitBake -> .wic.xz + BOOT.BIN + SHA256SUMS
 gh workflow run build-image.yml --ref main -f hardware_run_id=<hardware run ID>
