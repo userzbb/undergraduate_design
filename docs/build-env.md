@@ -1,0 +1,267 @@
+# Build Environment and Toolchains
+
+Concrete, verified setup of the two build machines, every tool they need, the
+repository/runner configuration they consume, and the CI dispatch order. The
+workflow matrix and input reference stay in `docs/ci.md`.
+
+All values below were read from the actual hosts on 2027-01-02; none of these
+paths are in the repository or the workflows — they only live on the machines
+or in GitHub repository variables.
+
+## 1. Hosts and roles
+
+| Host | Address / login | Role |
+|---|---|---|
+| Windows 11 dev PC `DESKTOP-C0BNLNU` | local user `zizim` | Go client build, PL (Vivado 2026.2 + XSim), Go board cross-build, self-hosted runner `zcap-vivado-win11` |
+| Ubuntu 24.04 VM `zior` | `ssh miku@192.168.159.150` | AMD EDF 2026.2 BitBake image build, self-hosted runner `zcap-edf-vm` |
+| GitHub-hosted runners | — | `ci.yml` (Linux + Windows), `release-client.yml` |
+
+## 2. Windows 11 host
+
+### 2.1 Installed tools (verified)
+
+| Tool | Where | Used by |
+|---|---|---|
+| Vivado 2026.2 (`vivado.bat`, `dtc.exe`) | `F:\AMDDesignTools\2026.2\Vivado\bin` (on `PATH`) | `hardware/bd/rebuild.tcl`, `scripts/sim-pl.ps1` |
+| SDTGen (`sdtgen.bat`) | `F:\AMDDesignTools\2026.2\Vivado\bin` (on `PATH`) | `build-hardware.yml` SDT step |
+| PowerShell 7 (`pwsh`) | `C:\Program Files\PowerShell\7\pwsh.exe` | XSim gate, workflow steps |
+| Go | `go1.26.4 windows/amd64` (`go.mod` asks ≥ 1.24) | client, `audio-noded` cross-build, tests |
+| Node / npm | v26.14.0 / 11.21.3 | frontend |
+| Wails CLI v2 | v2.11.0 | client build |
+| ffmpeg | `scoop` shim | client multi-format decode |
+| uv / Python | uv 0.13.15 / Python 3.12 | PC ASR service, pytest |
+| NSIS (`makensis`) | **not installed locally** | installer only; hosted `ci.yml` installs it (choco), or run `wails build` without `-nsis` |
+
+Git for Windows ships with the GitHub runner (`F:\Program Files\Git`).
+
+### 2.2 Go client build
+
+```powershell
+cd frontend
+npm ci
+npm run build                 # outputs cmd/audio-link/web
+
+cd ../cmd/audio-link
+wails build -platform windows/amd64          # -> build/bin/audio-link.exe
+wails build -platform windows/amd64 -nsis    # + audio-link-amd64-installer.exe (needs NSIS)
+```
+
+Tests: `go vet ./...`, `go test ./...`, `frontend && npm run build`,
+`uv run --project asr --frozen pytest -q`. The same commands run on hosted CI
+(`.github/workflows/ci.yml`); its Windows job installs Wails CLI and NSIS and
+uploads `audio-link-windows`.
+
+### 2.3 Board daemon cross-build
+
+```bash
+bash scripts/build-board.sh
+```
+
+Runs `GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build ./cmd/audio-noded`
+and stages the binary into
+`linux/image/meta-audio/recipes-apps/audio-noded/files/audio-noded`.
+`build-image.yml` calls this script itself, so no manual step is needed before
+dispatching the image workflow.
+
+### 2.4 PL build and simulation
+
+```powershell
+pwsh -NoProfile -File scripts/sim-pl.ps1                  # XSim gate, requires TEST_PASS
+vivado -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream
+```
+
+`rebuild.tcl` writes `build/vivado/audio_routed.xsa`, `audio.xsa`,
+`audio_timing.rpt`, `audio_utilization.rpt` and fails unless Vivado is 2026.2
+with WNS ≥ 0 and zero unconstrained internal endpoints. `AUDIO_VIVADO_BIN` can
+point at `vivado.bat` or its `bin` directory instead of relying on `PATH`.
+
+### 2.5 Self-hosted Windows runner `zcap-vivado-win11`
+
+- Directory: `C:\actions-runner-zcap` (agent `zcap-vivado-win11`), labels
+  `self-hosted, Windows, X64, zcap-vivado`.
+- **No Windows service is installed.** Start it manually (keep the window
+  open, or run it from Task Scheduler / a terminal):
+
+  ```powershell
+  $env:GIT_CONFIG_GLOBAL = 'C:\actions-runner-zcap\.gitconfig-empty'
+  cd C:\actions-runner-zcap
+  .\bin\Runner.Listener.exe run
+  ```
+
+- `GIT_CONFIG_GLOBAL` is required on this host. The user's global
+  `%USERPROFILE%\.gitconfig` contains
+  `url.git@github.com:.insteadOf = https://github.com/`, and
+  `actions/checkout@v4` copies that file into its temporary `HOME`, rewrites
+  the HTTPS remote to SSH and fails with `Host key verification failed`.
+  Pointing `GIT_CONFIG_GLOBAL` at an empty file hides the rewrite; the
+  alternative is deleting the `insteadOf` entry from `.gitconfig` for the
+  duration of the run (the old zcap workflow removed and restored it, the
+  current workflows do not).
+- `AUDIO_HARDWARE_RUNNER_LABELS` in the repository must match these labels
+  because they differ from the workflow default (`vivado`).
+
+## 3. Ubuntu EDF host (`zior`, `192.168.159.150`, user `miku`)
+
+### 3.1 Layout
+
+```
+/home/miku/Projects/ax7z020-edf-2026.2/
+├── audio-init.sh                  # sourced by build-image.yml (AUDIO_EDF_SOURCES)
+├── sdt-audio/                     # SDT from the latest audio-sdt artifact
+├── sources/
+│   ├── edf-init-build-env         # EDF env script: must be sourced with build dir
+│   ├── sources/                   # EDF 2026.2 Yocto/AMD repositories
+│   └── build/                     # BitBake build dir (AUDIO_PROJECT)
+│       ├── conf/bblayers.conf
+│       ├── conf/local.conf
+│       ├── conf/machine/zynq-ax7z020-zcap.conf (+ include/, dts/)
+│       └── tmp/deploy/images/...
+/home/miku/Projects/audio-link-src/linux/   # rsynced copy of linux/ from the workflow checkout
+/home/miku/actions-runner/                  # GitHub runner (zcap-edf-vm)
+```
+
+Useful facts:
+
+- `edf-init-build-env` sets `ROOT` from its own location and runs
+  `oe-init-build-env "$@"`. Sourcing it **without** a build dir argument creates
+  `build` in the current directory, so source it from `sources/` or pass
+  `build`.
+- After sourcing, `gen-machine-conf` is on `PATH` (`sources/sources/meta-xilinx/meta-xilinx-core/gen-machine-conf`).
+- Domain file for Zynq Linux domain:
+  `/home/miku/Projects/ax7z020-edf-2026.2/sources/sources/meta-xilinx/meta-xilinx-standalone-sdt/conf/domainyaml/zynq-linux-only-base.yaml`.
+- EDF 2026.2 core reports `LAYERSERIES_CORENAMES = "wrynose"`; every added
+  layer must list `wrynose` in `LAYERSERIES_COMPAT_<collection>`.
+  `linux/image/meta-audio/conf/layer.conf` was fixed accordingly (commit
+  `de003c7`).
+
+### 3.2 Runner `zcap-edf-vm`
+
+- Installed at `/home/miku/actions-runner`, labels
+  `self-hosted, Linux, X64, zcap-edf` (differs from the default `edf`, so
+  `AUDIO_IMAGE_RUNNER_LABELS` must match).
+- `go` is **not** installed on the VM; `build-image.yml` uses
+  `actions/setup-go@v5`, which installs Go into the runner job.
+- BitBake runs as the runner's user without extra AppArmor wrapping; the old
+  zcap workflow's `aa-exec -p zcap-edf-bitbake` wrapper is not needed.
+
+### 3.3 `audio-init.sh` (value of `AUDIO_EDF_SOURCES`)
+
+`build-image.yml` builds `audio-noded` in the runner checkout and never copies
+`linux/` into the EDF project (the old zcap workflow did an explicit `rsync`).
+The wrapper closes that gap and pins the build directory:
+
+```sh
+#!/bin/sh
+# Sourced by build-image.yml with CWD = the runner checkout (GITHUB_WORKSPACE).
+AUDIO_LAYER_SYNC=/home/miku/Projects/audio-link-src
+mkdir -p "$AUDIO_LAYER_SYNC"
+if [ -d "$PWD/linux" ]; then
+  rsync -a --delete --exclude '\.git' "$PWD/linux/" "$AUDIO_LAYER_SYNC/linux/"
+fi
+cd /home/miku/Projects/ax7z020-edf-2026.2/sources
+. ./edf-init-build-env build
+```
+
+### 3.4 Project configuration prepared for `meta-audio`
+
+- `sources/build/conf/bblayers.conf`: the old
+  `.../undergraduate_design/linux/image/meta-zcap` line was replaced by
+  `/home/miku/Projects/audio-link-src/linux/image/meta-audio` (the stable path
+  written by `audio-init.sh`; collection `audio`, priority 10).
+- `sources/build/conf/local.conf`:
+  `IMAGE_INSTALL:append:amd-cortexa9thf-neon-common = " audio-noded"`
+  (was `" zcap"`; the recipe package is `audio-noded`).
+- The `meta-zcap` layer is no longer in `BBLAYERS`; its recipes and the old
+  daemon must not be built.
+- Backups from the switch: `bblayers.conf.bak-20270102`,
+  `local.conf.bak-20270102`.
+
+### 3.5 SDT + machine configuration regeneration
+
+`build-hardware.yml` runs plain `sdtgen -xsa build/vivado/audio_routed.xsa -dir
+build/sdt`; unlike the old zcap generator wrapper it does **not** inject a
+custom DTSI, so the SDT artifact has no GEM0 PHY-3 nodes. The board fragment
+`linux/image/meta-audio/recipes-bsp/audio-dts/files/audio-board.dtsi` must be
+merged into the SDT before `gen-machine-conf`:
+
+```bash
+E=/home/miku/Projects/ax7z020-edf-2026.2
+# audio-sdt artifact extracted to $E/sdt-audio (contains system-top.dts, zynq-7000.dtsi, ...)
+cp linux/image/meta-audio/recipes-bsp/audio-dts/files/audio-board.dtsi "$E/sdt-audio/"
+echo '#include "audio-board.dtsi"' >> "$E/sdt-audio/system-top.dts"
+```
+
+Then regenerate the machine config (same command that produced the working
+zcap machine, with the new SDT dir):
+
+```bash
+cd /home/miku/Projects/ax7z020-edf-2026.2/sources
+. ./edf-init-build-env build
+gen-machine-conf --hw-description /home/miku/Projects/ax7z020-edf-2026.2/sdt-audio \
+  --machine-name zynq-ax7z020-zcap \
+  --add-config CONFIG_SUBSYSTEM_BOOTMODE_5=y parse-sdt \
+  --domain-file /home/miku/Projects/ax7z020-edf-2026.2/sources/sources/meta-xilinx/meta-xilinx-standalone-sdt/conf/domainyaml/zynq-linux-only-base.yaml
+```
+
+- Outputs: `conf/machine/<machine>.conf`, `conf/machine/include/<machine>/`,
+  `conf/dts/<machine>/{cortexa9-linux.dts,<machine>-cortexa9-fsbl.dts}`; both
+  DTS files must contain the `ethernet-phy@3` node and `phy-handle` after the
+  fragment is included.
+- The machine name `zynq-ax7z020-zcap` is kept so the existing sstate cache
+  stays valid (rebuild ≈ 6–10 min instead of a full kernel/rootfs rebuild).
+- `SDT_URI` in the generated machine `.conf` points at the SDT directory used
+  above.
+
+Manual equivalent of the workflow's BitBake step:
+
+```bash
+cd /home/miku/Projects/ax7z020-edf-2026.2/sources
+. ./edf-init-build-env build
+cd /home/miku/Projects/ax7z020-edf-2026.2/sources/build
+MACHINE=zynq-ax7z020-zcap bitbake edf-linux-disk-image
+MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
+```
+
+Newest outputs live under
+`build/tmp/deploy/images/amd-cortexa9thf-neon-common/*.wic.xz` and
+`build/tmp/deploy/images/zynq-ax7z020-zcap/boot.bin`; the workflow copies the
+newest `*.wic.xz` and `boot.bin` (renamed `BOOT.BIN`) into its `audio-edf-<run_number>`
+artifact with `SHA256SUMS`.
+
+## 4. GitHub repository configuration
+
+Settings → Secrets and variables → Actions → **Variables** (values for the two
+existing runners; secrets are not used by these workflows):
+
+| Variable | Value |
+|---|---|
+| `AUDIO_HARDWARE_RUNNER_LABELS` | `["self-hosted","Windows","X64","zcap-vivado"]` |
+| `AUDIO_IMAGE_RUNNER_LABELS` | `["self-hosted","Linux","X64","zcap-edf"]` |
+| `AUDIO_EDF_SOURCES` | `/home/miku/Projects/ax7z020-edf-2026.2/audio-init.sh` |
+| `AUDIO_PROJECT` | `/home/miku/Projects/ax7z020-edf-2026.2/sources/build` |
+| `AUDIO_BOARD_MACHINE` | `zynq-ax7z020-zcap` |
+| `AUDIO_VIVADO_BIN` | unset — `vivado` is on `PATH` |
+| `AUDIO_SDTGEN_BIN` | unset — `sdtgen` is on `PATH` |
+| `AUDIO_SDT_DIR` | unset — SDT comes from `hardware_run_id` |
+
+## 5. End-to-end image pipeline (manual dispatch order)
+
+```bash
+# 1. Hardware: XSim gate -> Vivado -> XSA + SDT artifacts
+gh workflow run build-hardware.yml --ref main
+gh run list --workflow=build-hardware.yml --limit 1          # note the run ID
+
+# 2. SDT -> machine config on the Ubuntu VM (section 3.5) once step 1 succeeded
+
+# 3. Image: audio-noded + BitBake -> .wic.xz + BOOT.BIN + SHA256SUMS
+gh workflow run build-image.yml --ref main -f hardware_run_id=<hardware run ID>
+
+# 4. Download artifacts
+gh run download <hardware run ID> -n audio-sdt -D build/sdt
+gh run download <hardware run ID> -n audio-hardware-<run_number> -D build/hardware
+gh run download <image run ID>   -n audio-edf-<run_number> -D build/image
+```
+
+`release_tag` on either workflow (or the `v*` tag for `release-client.yml`)
+additionally publishes the artifacts to a GitHub Release. Client artifacts
+(`audio-link-windows`) come from hosted `ci.yml` on every push.

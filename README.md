@@ -84,6 +84,7 @@ cd ../asr && uv run --frozen pytest -q   # 84 个 ASR 测试
 更详细内容见：
 
 - `specs/001-audio-studio/quickstart.md`
+- `docs/build-env.md`（Win11 / Ubuntu EDF 两端的工具链、环境配置、Runner 启动与仓库变量）
 - `docs/ci.md`（CI、Runner、通用下载命令，不写死 run ID）
 - `docs/board-setup.md`（板卡接线、PHY、LED、镜像）
 - `docs/pl.md`（PL 寄存器、引脚、重建/仿真）
@@ -114,7 +115,7 @@ asr/                       PC 本地 ASR 服务（Python/uv）
 hardware/                  audio_ctrl RTL、XDC、Vivado BD、仿真
 linux/image/meta-audio/    新 Yocto layer（audio-noded、systemd、网络、SSH 公钥）
 scripts/                   build/deploy/verify/sim 脚本
-docs/                      CI、板卡、PL 文档
+docs/                      构建环境、CI、板卡、PL 文档
 specs/001-audio-studio/    Spec Kit 规格/计划/任务/契约
 ```
 

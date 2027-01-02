@@ -1,9 +1,14 @@
 # CI and Release
 
-The repository has three GitHub Actions workflows. Hosted CI never runs Vivado
-or BitBake; hardware and image builds run on self-hosted runners and are
-started manually. No workflow contains absolute machine paths; runner labels
-and tool paths come from repository variables or `PATH`.
+The repository has four GitHub Actions workflows (`ci.yml`,
+`release-client.yml`, `build-hardware.yml`, `build-image.yml`). Hosted CI never
+runs Vivado or BitBake; hardware and image builds run on self-hosted runners
+and are started manually. No workflow contains absolute machine paths; runner
+labels and tool paths come from repository variables or `PATH`.
+
+The concrete setup of the two build hosts (tool paths and versions, runner
+start commands, the prepared EDF project, exact repository variable values)
+is recorded in `docs/build-env.md`.
 
 ## 1. Workflow matrix
 
@@ -62,6 +67,12 @@ Install and verify:
    LED/register gate.
 5. Git, `gh`, and network access to GitHub (for actions, artifact upload, and
    optional releases). Go and Python are installed by `setup-go`/`setup-python`.
+6. Checkout must be able to reach `https://github.com`. `actions/checkout`
+   copies the runner user's global `~/.gitconfig`; if that file contains
+   `url.git@github.com:.insteadOf = https://github.com/` the HTTPS remote is
+   rewritten to SSH and checkout fails with `Host key verification failed`.
+   Start the runner with `GIT_CONFIG_GLOBAL` pointing at an empty file (or
+   remove the `insteadOf` entry) — see `docs/build-env.md`.
 
 The hardware job requires the RTL/PC scripts owned by the other workers:
 `scripts/sim-pl.ps1` and `hardware/bd/rebuild.tcl` (rebuilds the `audio_ctrl`
@@ -91,6 +102,14 @@ Install and prepare:
      `linux/image/meta-audio/recipes-bsp/audio-dts/README.md`.
    - `MACHINE` can be overridden from the environment
      (`AUDIO_BOARD_MACHINE`).
+   - `linux/image/meta-audio/conf/layer.conf` must list the core series of the
+     EDF release in `LAYERSERIES_COMPAT_audio` (EDF 2026.2: `wrynose`).
+   - `build-image.yml` runs `scripts/build-board.sh` in the runner checkout and
+     then `bitbake` in `$AUDIO_PROJECT`; it does not copy `linux/` into the
+     project. `bblayers.conf` must therefore reference a layer path that
+     receives the checkout's `linux/` tree and the staged `audio-noded` binary
+     (an init wrapper in `AUDIO_EDF_SOURCES` can rsync it, see
+     `docs/build-env.md`).
 5. `parallel`/BitBake build cache prepared on the runner as needed. The
    workflow does not hardcode any directory; it `cd`s into `AUDIO_PROJECT`
    after sourcing the EDF environment.
