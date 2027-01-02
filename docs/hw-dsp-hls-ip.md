@@ -138,11 +138,23 @@ CTRL bits: `[0]` enable, `[1]` vocal_enable, `[2]` denoise_enable,
   and soft resets. Config inputs are captured by the core at call start
   (hop boundary); the wrapper defers a launch by one cycle on any register
   write so the sampled config is stable.
+- **Core input regslice (`s_axis` skid buffer)**: the exported HLS core's
+  AXI-Stream input regslice raises `s_axis_TREADY` even while the kernel is
+  idle (its 2-deep skid buffer is not full). The wrapper therefore drives
+  `s_axis_TVALID` only while a hop call is in `CS_RUN`
+  (`core_state == CS_RUN && launch_hop && hop_in_fill && (discard || !fifo_empty)`),
+  caps each hop call at exactly 128 boundary beats (`hop_beat_cnt`), and never
+  launches a hop call while `CTRL[0]=0`. Otherwise beats (or zero frames from
+  a soft-reset drain) would be swallowed into the core's skid buffer without a
+  matching FIFO pop, duplicating/misaligning the first frame of a hop.
 - **Soft reset during a call / disabled state**: `soft_reset_req` gates
   `s_axis_tready=0` and `m_axis_tvalid=0` immediately, clears the input hop
-  buffer, and drains any in-flight core call (feeds zero frames to `s_axis`,
+  buffer, and drains any in-flight core call (feeds zero frames to `s_axis`
+  only up to the 128-beat cap so nothing stays in the core skid buffer;
   accepts/discards `m_axis`/`m_spec`) before issuing the core reset call.
-  Two consecutive soft resets are equivalent to one.
+  When no hop call is in flight (idle/control call/reset call) `s_axis_TVALID`
+  is 0, so a soft reset never prefetches zeros into the core. Two consecutive
+  soft resets are equivalent to one.
 
 ## 5. SPECTRUM double buffer and scan coherence
 
@@ -298,6 +310,12 @@ behavioural `audio_dsp_core` protocol model and checks (XSim, `TEST_PASS`):
   soft reset while a hop is blocked on output backpressure drops tvalid,
   drains/discards the held output without leaking a frame, and resumes
   cleanly.
+- Core input regslice/skid semantics (2-deep skid FIFO, `s_axis_TREADY` high
+  while the core is idle): idle cycles with partial FIFO data do not swallow
+  or duplicate frames; soft reset in idle with partial data (and in-flight
+  with full FIFO) prefetches no zeros into the core; soft reset mid-hop during
+  `C_READ` feeds zeros to complete the call, discards its output, leaves the
+  skid empty, and the next stream is frame-exact.
 - STATUS.error_sticky sticks across control calls and clears only on soft
   reset.
 

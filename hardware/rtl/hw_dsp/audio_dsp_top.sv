@@ -188,6 +188,10 @@ module audio_dsp_top (
     logic [7:0]         in_count;
     wire                fifo_full  = (in_count == 8'd128);
     wire                fifo_empty = (in_count == 8'd0);
+    // Boundary beats delivered to the core for the current hop call (0..128).
+    // Caps the hop call to exactly 128 beats so no prefetched/zero beats can
+    // be left in the HLS core's s_axis regslice across calls or soft resets.
+    logic [7:0]         hop_beat_cnt;
 
     // Output hop tlast counter
     logic [6:0]         out_beat_cnt;
@@ -424,7 +428,11 @@ module audio_dsp_top (
                             launch_hop <= 1'b0;
                             launch_soft <= 1'b0;
                             launch_valid <= 1'b0;
-                        end else if (fifo_full) begin
+                        end else if (ctrl_enable && fifo_full) begin
+                            // Never launch a hop call while CTRL[0]=0: the core
+                            // would be invoked with cfg_ctrl[0]=0 and return
+                            // without consuming the 128 input frames, leaving
+                            // prefetched beats stuck in its s_axis regslice.
                             core_state <= CS_LAUNCH;
                             launch_hop <= 1'b1;
                             launch_soft <= 1'b0;
@@ -457,11 +465,28 @@ module audio_dsp_top (
     assign s_axis_tready = s_axi_aresetn && ctrl_enable && !discard && !fifo_full;
     wire in_push = s_axis_tvalid && s_axis_tready;
 
-    wire        core_s_axis_tvalid = discard ? 1'b1 : !fifo_empty;
+    // The exported HLS core's s_axis regslice raises s_axis_TREADY even while
+    // the kernel is idle (skid buffer not full). Drive s_axis_TVALID only
+    // during a hop call in CS_RUN; otherwise beats would be swallowed into the
+    // core's skid buffer without a matching FIFO pop (duplicate/misaligned
+    // first frame). During discard (soft reset interrupting a hop call) feed
+    // zeros only up to 128 beats so the in-flight call can finish.
+    wire        hop_in_fill        = (hop_beat_cnt < 8'd128);
+    wire        core_s_axis_tvalid = (core_state == CS_RUN) && launch_hop &&
+                                     hop_in_fill && (discard || !fifo_empty);
     wire [31:0] core_s_axis_tdata  = discard ? 32'h0000_0000 : in_mem[in_rptr];
     wire        core_s_axis_tlast  = 1'b0; // ignored by the core
-    wire        in_pop = !discard && (core_state == CS_RUN) && launch_hop &&
-                         !fifo_empty && core_s_axis_tready;
+    wire        hop_beat           = core_s_axis_tvalid && core_s_axis_tready;
+    wire        in_pop             = !discard && hop_beat;
+
+    always_ff @(posedge s_axi_aclk or negedge s_axi_aresetn) begin
+        if (!s_axi_aresetn)
+            hop_beat_cnt <= 8'd0;
+        else if (core_state == CS_LAUNCH)
+            hop_beat_cnt <= 8'd0;
+        else if (hop_beat && (hop_beat_cnt != 8'd128))
+            hop_beat_cnt <= hop_beat_cnt + 8'd1;
+    end
 
     always_ff @(posedge s_axi_aclk) begin
         if (in_push)
