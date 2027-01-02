@@ -36,7 +36,9 @@ All offsets are device-relative 32-bit accesses. Configuration words are written
 | `0x24` / `0x28` | RO | Samples generated, low/high |
 | `0x2c` / `0x30` | RO | Frames whose TLAST was accepted, low/high |
 
-`START` requires quiescence and cleared errors. `STOP` does not start another frame, finishes a started frame and allows complete frames to drain. `QUIESCENT` reports no capture in progress or pending beat. The finite frame limit invokes the same draining behavior. On overflow latch `OVERFLOW`, stop producing samples and discard the incomplete input frame. If the output path cannot drain, terminate and synchronize DMA, then use `CLEAR` while inactive to clear queues, counters and fault state. Invalid operations cause no state change; reserved fields are zero on read.
+`START` requires quiescence and cleared errors. `STOP` does not start another frame, finishes a started frame and allows complete frames to drain. `QUIESCENT` reports no capture in progress or pending beat. The finite frame limit invokes the same draining behavior. On overflow latch `OVERFLOW`, stop producing samples and discard the incomplete input frame. Invalid operations cause no state change; reserved fields are zero on read.
+
+On abort, disable new DMA submissions, request `STOP` and wait for the source to become inactive. Snapshot the source counters before issuing `CLEAR` to drop queued data and reset the hardware counters. Then terminate and synchronize DMA. Terminal `STATUS` reads return the saved counters until the next start. These are the last observed values, not an atomic snapshot of the stream. A pending transfer can still drain between the reads and `CLEAR`. On a stop timeout the source may still be active and reject `CLEAR`.
 
 ## Linux device and application
 

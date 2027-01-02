@@ -58,6 +58,9 @@ struct zcap_device {
     bool rx_enabled;
     bool rx_in_flight;
     u64 dma_frames;
+    /* Protected by lock, used only in ZCAP_STATE_TERMINAL. */
+    u64 terminal_samples;
+    u64 terminal_frames;
     unsigned int ready_count;
     u32 state;
     u32 fault;
@@ -186,6 +189,14 @@ static void zcap_finish(struct zcap_device *zcap, bool abort)
         if (readl_poll_timeout(zcap->regs + REG_STATUS, status,
                                !(status & HW_ACTIVE), 50, 10000))
             zcap_fault(zcap, ZCAP_FAULT_TIMEOUT);
+    }
+
+    /* CLEAR resets both counters. Preserve the last observed values even
+     * on a stop timeout. Normal completion is already quiescent.
+     */
+    zcap->terminal_samples = zcap_read_counter(zcap, REG_SAMPLES);
+    zcap->terminal_frames = zcap_read_counter(zcap, REG_FRAMES);
+    if (abort) {
         /* Drop the PL stream before resetting DMA; otherwise full frame
          * slots keep m_axis_tvalid asserted while the channel is aborted
          * and the next session cannot restart cleanly.
@@ -339,8 +350,13 @@ static long zcap_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
         break;
     case ZCAP_IOC_STATUS:
         status.state = zcap->state;
-        status.source_samples = zcap_read_counter(zcap, REG_SAMPLES);
-        status.source_frames = zcap_read_counter(zcap, REG_FRAMES);
+        if (status.state == ZCAP_STATE_TERMINAL) {
+            status.source_samples = zcap->terminal_samples;
+            status.source_frames = zcap->terminal_frames;
+        } else {
+            status.source_samples = zcap_read_counter(zcap, REG_SAMPLES);
+            status.source_frames = zcap_read_counter(zcap, REG_FRAMES);
+        }
         spin_lock_irqsave(&zcap->completion_lock, flags);
         status.fault = zcap->fault;
         status.dma_frames = zcap->dma_frames;
