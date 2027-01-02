@@ -20,6 +20,7 @@ static const int HOP          = 128;
 static const int BINS         = FRAME_SIZE / 2 + 1; // 257
 static const int SPEC_SIZE    = 1024;
 static const int SPEC_BINS    = SPEC_SIZE / 2;      // 512
+static const int SPEC_RING    = SPEC_SIZE + HOP;    // 1152: keeps the snapshot window after later pushes
 static const int SPEC_PERIOD  = 2400;               // output frames per snapshot
 static const int BIQUAD_STAGES = 6;
 static const int LEARN_FRAMES = 375;
@@ -46,20 +47,41 @@ static ap_int<24> g_rIm[FRAME_SIZE];
 static ap_int<26> g_olaL[FRAME_SIZE];
 static ap_int<26> g_olaR[FRAME_SIZE];
 
+// Vocal state + per-hop phase intermediates (BINS = 257)
 static ap_uint<17> g_vocalPrev[BINS];
+static ap_uint<49> g_vNum[BINS];
+static ap_uint<34> g_vDen[BINS];
+static ap_uint<17> g_vRaw[BINS];
 
-static ap_uint<48> g_dnAccum[2][BINS];
-static ap_uint<32> g_dnPsd[2][BINS];
-static ap_uint<32> g_dnPow[2][BINS];
+// Denoise state, split per channel (1R+1W per cycle in pipelined phases)
+static ap_uint<48> g_dnAccumL[BINS];
+static ap_uint<48> g_dnAccumR[BINS];
+static ap_uint<32> g_dnPsdL[BINS];
+static ap_uint<32> g_dnPsdR[BINS];
+static ap_uint<32> g_dnPowL[BINS];
+static ap_uint<32> g_dnPowR[BINS];
+static ap_uint<49> g_dnNumL[BINS];
+static ap_uint<49> g_dnNumR[BINS];
+static ap_uint<34> g_dnDenL[BINS];
+static ap_uint<34> g_dnDenR[BINS];
+static ap_uint<17> g_dnGainL[BINS];
+static ap_uint<17> g_dnGainR[BINS];
 
+// Biquad state and coefficients (small: registers)
 static ap_int<64> g_bqS1[BIQUAD_STAGES][2];
 static ap_int<64> g_bqS2[BIQUAD_STAGES][2];
 static ap_int<28> g_bqCoef[BIQUAD_STAGES][5];
 
-static ap_int<24> g_specRing[SPEC_SIZE];
-static ap_int<24> g_specRe[SPEC_SIZE];
-static ap_int<24> g_specIm[SPEC_SIZE];
+// Spectrum ring (1024 + 128 history) and snapshot buffers
+static ap_int<24> g_specRing[SPEC_RING];
 static ap_uint<16> g_specBins[SPEC_BINS];
+static ap_uint<48> g_specSq[SPEC_BINS]; // re^2+im^2, then sqrt result
+
+// Ping-pong FFT work buffers (1024 deep; 512-point FFT uses first 512)
+static ap_int<24> g_wReA[SPEC_SIZE];
+static ap_int<24> g_wImA[SPEC_SIZE];
+static ap_int<24> g_wReB[SPEC_SIZE];
+static ap_int<24> g_wImB[SPEC_SIZE];
 
 static int g_frameIdx;
 static int g_specPos;
@@ -147,57 +169,107 @@ static inline ap_int<16> clamp16(ap_int<64> v) {
     return (ap_int<16>)v;
 }
 
-// Unsigned restoring division: quotient = floor(num / den), N = number of
-// numerator bits (num < 2^N, den > 0). Sequential N-cycle shift/subtract.
-template <int N>
-static ap_uint<64> div_u_bits(ap_uint<64> num, ap_uint<64> den) {
-#pragma HLS INLINE off
-    ap_uint<64> q = 0;
-    ap_uint<64> r = 0;
-    ap_uint<64> ns = num << (64 - N);
-    for (int i = 0; i < N; i++) {
-        r = (r << 1) | (ns >> 63);
-        ns = ns << 1;
-        if (r >= den) {
-            r = r - den;
-            q = (q << 1) | 1;
-        } else {
-            q = q << 1;
-        }
-    }
-    return q;
-}
+// Shared sequential iterative arithmetic units (bit-exact with the model).
+//
+// Radix-4 (2 quotient/root bits per step, digit selected with parallel
+// comparisons). Operand widths are narrowed to the exact range so one step
+// fits a single 10 ns cycle.
 
-// floor(num/den) clamped to 65536 (vocal raw mask and denoise frac).
-// Assumes den > 0 and num < 2^48. Returns u17 (0..65536).
+// div_clamp_q16: floor(num/den) clamped to 65536, for den > 0 and
+// num < den*2^16 (vocal raw mask and denoise frac); 8 radix-4 steps.
 static ap_uint<17> div_clamp_q16(ap_uint<64> num, ap_uint<64> den) {
 #pragma HLS INLINE off
     if (num >= (den << 16)) {
         return (ap_uint<17>)65536;
     }
-    ap_uint<64> q = div_u_bits<48>(num, den);
-    if (q > 65536) {
-        q = 65536;
+    ap_uint<49> rem = (ap_uint<49>)num;
+    ap_uint<49> d = (ap_uint<49>)(den << 14);
+    ap_uint<17> q = 0;
+    for (int i = 0; i < 8; i++) {
+        ap_uint<49> d1 = d;
+        ap_uint<49> d2 = (ap_uint<49>)(d << 1);
+        ap_uint<49> d3 = (ap_uint<49>)(d + d2);
+        bool ge1 = rem >= d1;
+        bool ge2 = rem >= d2;
+        bool ge3 = rem >= d3;
+        ap_uint<49> sub = ge3 ? d3 : (ge2 ? d2 : (ge1 ? d1 : (ap_uint<49>)0));
+        ap_uint<17> dig = ge3 ? (ap_uint<17>)3 : (ge2 ? (ap_uint<17>)2 : (ge1 ? (ap_uint<17>)1 : (ap_uint<17>)0));
+        rem = (ap_uint<49>)(rem - sub);
+        q = (ap_uint<17>)((q << 2) | dig);
+        d = (ap_uint<49>)(d >> 2);
     }
-    return (ap_uint<17>)q;
+    return q;
 }
 
-// floor(sqrt(x)) for 48-bit x; 24 iterative stages.
+// div_q32: floor(num/den) for 32-bit quotient (noise-learning PSD average),
+// den > 0 and num < den*2^32; 16 radix-4 steps.
+static ap_uint<32> div_q32(ap_uint<64> num, ap_uint<64> den) {
+#pragma HLS INLINE off
+    ap_uint<42> rem = (ap_uint<42>)num;
+    ap_uint<42> d = (ap_uint<42>)(den << 30);
+    ap_uint<64> q = 0;
+    for (int i = 0; i < 16; i++) {
+        ap_uint<42> d1 = d;
+        ap_uint<42> d2 = (ap_uint<42>)(d << 1);
+        ap_uint<42> d3 = (ap_uint<42>)(d + d2);
+        bool ge1 = rem >= d1;
+        bool ge2 = rem >= d2;
+        bool ge3 = rem >= d3;
+        ap_uint<42> sub = ge3 ? d3 : (ge2 ? d2 : (ge1 ? d1 : (ap_uint<42>)0));
+        ap_uint<2> dig = ge3 ? (ap_uint<2>)3 : (ge2 ? (ap_uint<2>)2 : (ge1 ? (ap_uint<2>)1 : (ap_uint<2>)0));
+        rem = (ap_uint<42>)(rem - sub);
+        q = (q << 2) | (ap_uint<64>)dig;
+        d = (ap_uint<42>)(d >> 2);
+    }
+    return (ap_uint<32>)q;
+}
+
+// floor(sqrt(x)) for <=48-bit x (spectrum magnitude); 12 radix-4 steps.
 static ap_uint<24> isqrt48(ap_uint<48> x) {
 #pragma HLS INLINE off
-    ap_uint<64> rem = 0;
-    ap_uint<64> res = 0;
+    ap_uint<32> rem = 0;
+    ap_uint<32> res = 0;
     ap_uint<48> xs = x;
-    for (int i = 0; i < 24; i++) {
-        rem = (rem << 2) | (ap_uint<64>)((xs >> 46) & 3);
-        xs = xs << 2;
-        ap_uint<64> trial = (res << 2) | 1;
-        if (rem >= trial) {
-            rem = rem - trial;
-            res = (res << 1) | 1;
-        } else {
-            res = res << 1;
-        }
+    for (int i = 0; i < 12; i++) {
+        ap_uint<32> nib = (ap_uint<32>)((xs >> 44) & 0xF);
+        xs = (ap_uint<48>)(xs << 4);
+        ap_uint<32> rem16 = (ap_uint<32>)((rem << 4) | nib);
+        ap_uint<32> R4 = (ap_uint<32>)(res << 2);
+        ap_uint<32> t1 = (ap_uint<32>)((R4 << 1) + 1);
+        ap_uint<32> t2 = (ap_uint<32>)((R4 << 2) + 4);
+        ap_uint<32> t3 = (ap_uint<32>)((R4 << 2) + (R4 << 1) + 9);
+        bool g1 = rem16 >= t1;
+        bool g2 = rem16 >= t2;
+        bool g3 = rem16 >= t3;
+        ap_uint<32> sub = g3 ? t3 : (g2 ? t2 : (g1 ? t1 : (ap_uint<32>)0));
+        ap_uint<2> dig = g3 ? (ap_uint<2>)3 : (g2 ? (ap_uint<2>)2 : (g1 ? (ap_uint<2>)1 : (ap_uint<2>)0));
+        rem = (ap_uint<32>)(rem16 - sub);
+        res = (ap_uint<32>)((res << 2) | (ap_uint<32>)dig);
+    }
+    return (ap_uint<24>)res;
+}
+
+// floor(sqrt(x)) for <=36-bit x (denoise frac<<16 <= 2^32); 9 radix-4 steps.
+static ap_uint<24> isqrt36(ap_uint<36> x) {
+#pragma HLS INLINE off
+    ap_uint<24> rem = 0;
+    ap_uint<24> res = 0;
+    ap_uint<36> xs = x;
+    for (int i = 0; i < 9; i++) {
+        ap_uint<24> nib = (ap_uint<24>)((xs >> 32) & 0xF);
+        xs = (ap_uint<36>)(xs << 4);
+        ap_uint<24> rem16 = (ap_uint<24>)((rem << 4) | nib);
+        ap_uint<24> R4 = (ap_uint<24>)(res << 2);
+        ap_uint<24> t1 = (ap_uint<24>)((R4 << 1) + 1);
+        ap_uint<24> t2 = (ap_uint<24>)((R4 << 2) + 4);
+        ap_uint<24> t3 = (ap_uint<24>)((R4 << 2) + (R4 << 1) + 9);
+        bool g1 = rem16 >= t1;
+        bool g2 = rem16 >= t2;
+        bool g3 = rem16 >= t3;
+        ap_uint<24> sub = g3 ? t3 : (g2 ? t2 : (g1 ? t1 : (ap_uint<24>)0));
+        ap_uint<2> dig = g3 ? (ap_uint<2>)3 : (g2 ? (ap_uint<2>)2 : (g1 ? (ap_uint<2>)1 : (ap_uint<2>)0));
+        rem = (ap_uint<24>)(rem16 - sub);
+        res = (ap_uint<24>)((res << 2) | (ap_uint<24>)dig);
     }
     return (ap_uint<24>)res;
 }
@@ -237,110 +309,171 @@ static ap_uint<32> smooth_power(ap_uint<32> prev, ap_uint<32> cur) {
     return sat_u32(v);
 }
 
-static ap_uint<17> vocal_mask_q16(ap_uint<32> pm, ap_uint<32> ps, int k) {
-#pragma HLS INLINE off
-    ap_uint<17> raw = 0;
-    if (pm > ps) {
-        ap_uint<64> num = ((ap_uint<64>)(pm - ps)) << 16;
-        ap_uint<64> den = (ap_uint<64>)pm + (ap_uint<64>)ps + 1;
-        raw = div_clamp_q16(num, den);
-    }
-    ap_uint<17> m = raw;
-    ap_uint<17> fl = (ap_uint<17>)HWDSP_VOCAL_FLOOR_Q16[k];
-    if (m < fl) {
-        m = fl;
-    }
-    ap_uint<17> w = (ap_uint<17>)HWDSP_VOCAL_WEIGHT_Q16[k];
-    if (w >= 65536) {
-        return m;
-    }
-    ap_uint<34> prod = m * w;
-    ap_uint<64> r = rshift_round_u((ap_uint<64>)prod, 16);
-    return (ap_uint<17>)r;
+// ---------------------------------------------------------------------------
+// FFT (radix-2 DIT, bit-reversed input, ping-pong buffers, bit-exact)
+// ---------------------------------------------------------------------------
+static inline int bitrev9(int x) {
+#pragma HLS INLINE
+    return ((x & 0x001) << 8) | ((x & 0x002) << 6) | ((x & 0x004) << 4) |
+           ((x & 0x008) << 2) | (x & 0x010) | ((x & 0x020) >> 2) |
+           ((x & 0x040) >> 4) | ((x & 0x080) >> 6) | ((x & 0x100) >> 8);
 }
 
-// ---------------------------------------------------------------------------
-// FFT (shared radix-2 DIT, in-place, bit-reversed input order)
-// ---------------------------------------------------------------------------
-static inline int bitrev_idx(int x, int bits) {
+static inline int bitrev10(int x) {
 #pragma HLS INLINE
-    int r = 0;
-    for (int b = 0; b < bits; b++) {
-        r = (r << 1) | (x & 1);
-        x = x >> 1;
-    }
-    return r;
+    return ((x & 0x001) << 9) | ((x & 0x002) << 7) | ((x & 0x004) << 5) |
+           ((x & 0x008) << 3) | ((x & 0x010) << 1) | ((x & 0x020) >> 1) |
+           ((x & 0x040) >> 3) | ((x & 0x080) >> 5) | ((x & 0x100) >> 7) |
+           ((x & 0x200) >> 9);
 }
 
 template <int N>
-static void fft_fixed(ap_int<24> re[N], ap_int<24> im[N], bool inverse) {
+static void fft_stages(ap_int<24> reA[N], ap_int<24> imA[N],
+                       ap_int<24> reB[N], ap_int<24> imB[N],
+                       bool inverse) {
 #pragma HLS INLINE off
     const int BITS = (N == 512) ? 9 : 10;
-    // Bit-reversed input permutation (identical to the Go model).
-    for (int i = 0; i < N; i++) {
-        int j = bitrev_idx(i, BITS);
-        if (j > i) {
-            ap_int<24> tr = re[i];
-            ap_int<24> ti = im[i];
-            re[i] = re[j];
-            im[i] = im[j];
-            re[j] = tr;
-            im[j] = ti;
+    const int PAIRS = BITS / 2;
+    const int NB = N / 2;
+    for (int p = 0; p < PAIRS; p++) {
+        int stage = 2 * p + 1;
+        int half = 1 << (stage - 1);
+        int mask = half - 1;
+        int twshift = 10 - stage;
+        bool shift = (!inverse) || (stage >= 3 && ((stage & 1) == 1));
+        for (int k = 0; k < NB; k++) {
+#pragma HLS PIPELINE II=1
+            int j = k & mask;
+            int g = k >> (stage - 1);
+            int a = (g << stage) | j;
+            int b = a + half;
+            int tw = j << twshift;
+            ap_int<18> wr = (ap_int<18>)HWDSP_TWRE[tw];
+            ap_int<18> wi = (ap_int<18>)HWDSP_TWIM[tw];
+            if (!inverse) {
+                wi = -wi;
+            }
+            ap_int<24> ar = reA[a];
+            ap_int<24> ai = imA[a];
+            ap_int<24> br = reA[b];
+            ap_int<24> bi = imA[b];
+            ap_int<64> tr = br * wr - bi * wi;
+            ap_int<64> ti = br * wi + bi * wr;
+            ap_int<24> trs = sat24(rshift_round_s(tr, 16));
+            ap_int<24> tis = sat24(rshift_round_s(ti, 16));
+            ap_int<64> ar64 = (ap_int<64>)ar;
+            ap_int<64> ai64 = (ap_int<64>)ai;
+            ap_int<64> tr64 = (ap_int<64>)trs;
+            ap_int<64> ti64 = (ap_int<64>)tis;
+            if (shift) {
+                reB[a] = sat24(rshift_round_s(ar64 + tr64, 1));
+                imB[a] = sat24(rshift_round_s(ai64 + ti64, 1));
+                reB[b] = sat24(rshift_round_s(ar64 - tr64, 1));
+                imB[b] = sat24(rshift_round_s(ai64 - ti64, 1));
+            } else {
+                reB[a] = sat24(ar64 + tr64);
+                imB[a] = sat24(ai64 + ti64);
+                reB[b] = sat24(ar64 - tr64);
+                imB[b] = sat24(ai64 - ti64);
+            }
+        }
+        stage = stage + 1;
+        half = 1 << (stage - 1);
+        mask = half - 1;
+        twshift = 10 - stage;
+        shift = (!inverse) || (stage >= 3 && ((stage & 1) == 1));
+        for (int k = 0; k < NB; k++) {
+#pragma HLS PIPELINE II=1
+            int j = k & mask;
+            int g = k >> (stage - 1);
+            int a = (g << stage) | j;
+            int b = a + half;
+            int tw = j << twshift;
+            ap_int<18> wr = (ap_int<18>)HWDSP_TWRE[tw];
+            ap_int<18> wi = (ap_int<18>)HWDSP_TWIM[tw];
+            if (!inverse) {
+                wi = -wi;
+            }
+            ap_int<24> ar = reB[a];
+            ap_int<24> ai = imB[a];
+            ap_int<24> br = reB[b];
+            ap_int<24> bi = imB[b];
+            ap_int<64> tr = br * wr - bi * wi;
+            ap_int<64> ti = br * wi + bi * wr;
+            ap_int<24> trs = sat24(rshift_round_s(tr, 16));
+            ap_int<24> tis = sat24(rshift_round_s(ti, 16));
+            ap_int<64> ar64 = (ap_int<64>)ar;
+            ap_int<64> ai64 = (ap_int<64>)ai;
+            ap_int<64> tr64 = (ap_int<64>)trs;
+            ap_int<64> ti64 = (ap_int<64>)tis;
+            if (shift) {
+                reA[a] = sat24(rshift_round_s(ar64 + tr64, 1));
+                imA[a] = sat24(rshift_round_s(ai64 + ti64, 1));
+                reA[b] = sat24(rshift_round_s(ar64 - tr64, 1));
+                imA[b] = sat24(rshift_round_s(ai64 - ti64, 1));
+            } else {
+                reA[a] = sat24(ar64 + tr64);
+                imA[a] = sat24(ai64 + ti64);
+                reA[b] = sat24(ar64 - tr64);
+                imA[b] = sat24(ai64 - ti64);
+            }
         }
     }
-    const int stride = 512 / (N / 2); // 512 -> 2, 1024 -> 1
-    int stage = 0;
-    for (int size = 2; size <= N; size = size << 1) {
-        stage++;
-        int half = size >> 1;
-        int step = N / size;
+    if ((BITS & 1) != 0) {
+        int stage = BITS;
+        int half = 1 << (stage - 1);
+        int mask = half - 1;
+        int twshift = 10 - stage;
         bool shift = (!inverse) || (stage >= 3 && ((stage & 1) == 1));
-        for (int start = 0; start < N; start += size) {
-            for (int j = 0; j < half; j++) {
-                int idx = j * step * stride;
-                ap_int<18> wr = (ap_int<18>)HWDSP_TWRE[idx];
-                ap_int<18> wi = (ap_int<18>)HWDSP_TWIM[idx];
-                if (!inverse) {
-                    wi = -wi;
-                }
-                int a = start + j;
-                int b = a + half;
-                ap_int<24> ar = re[a];
-                ap_int<24> ai = im[a];
-                ap_int<24> br = re[b];
-                ap_int<24> bi = im[b];
-
-                ap_int<64> tr = br * wr - bi * wi;
-                ap_int<64> ti = br * wi + bi * wr;
-                ap_int<24> trs = sat24(rshift_round_s(tr, 16));
-                ap_int<24> tis = sat24(rshift_round_s(ti, 16));
-
-                ap_int<64> ar64 = (ap_int<64>)ar;
-                ap_int<64> ai64 = (ap_int<64>)ai;
-                ap_int<64> tr64 = (ap_int<64>)trs;
-                ap_int<64> ti64 = (ap_int<64>)tis;
-                if (shift) {
-                    re[a] = sat24(rshift_round_s(ar64 + tr64, 1));
-                    im[a] = sat24(rshift_round_s(ai64 + ti64, 1));
-                    re[b] = sat24(rshift_round_s(ar64 - tr64, 1));
-                    im[b] = sat24(rshift_round_s(ai64 - ti64, 1));
-                } else {
-                    re[a] = sat24(ar64 + tr64);
-                    im[a] = sat24(ai64 + ti64);
-                    re[b] = sat24(ar64 - tr64);
-                    im[b] = sat24(ai64 - ti64);
-                }
+        for (int k = 0; k < NB; k++) {
+#pragma HLS PIPELINE II=1
+            int j = k & mask;
+            int g = k >> (stage - 1);
+            int a = (g << stage) | j;
+            int b = a + half;
+            int tw = j << twshift;
+            ap_int<18> wr = (ap_int<18>)HWDSP_TWRE[tw];
+            ap_int<18> wi = (ap_int<18>)HWDSP_TWIM[tw];
+            if (!inverse) {
+                wi = -wi;
+            }
+            ap_int<24> ar = reA[a];
+            ap_int<24> ai = imA[a];
+            ap_int<24> br = reA[b];
+            ap_int<24> bi = imA[b];
+            ap_int<64> tr = br * wr - bi * wi;
+            ap_int<64> ti = br * wi + bi * wr;
+            ap_int<24> trs = sat24(rshift_round_s(tr, 16));
+            ap_int<24> tis = sat24(rshift_round_s(ti, 16));
+            ap_int<64> ar64 = (ap_int<64>)ar;
+            ap_int<64> ai64 = (ap_int<64>)ai;
+            ap_int<64> tr64 = (ap_int<64>)trs;
+            ap_int<64> ti64 = (ap_int<64>)tis;
+            if (shift) {
+                reB[a] = sat24(rshift_round_s(ar64 + tr64, 1));
+                imB[a] = sat24(rshift_round_s(ai64 + ti64, 1));
+                reB[b] = sat24(rshift_round_s(ar64 - tr64, 1));
+                imB[b] = sat24(rshift_round_s(ai64 - ti64, 1));
+            } else {
+                reB[a] = sat24(ar64 + tr64);
+                imB[a] = sat24(ai64 + ti64);
+                reB[b] = sat24(ar64 - tr64);
+                imB[b] = sat24(ai64 - ti64);
             }
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// Vocal extraction (bin 0..256 + conjugate mirror)
+// Vocal extraction (bin 0..256 + conjugate mirror), 3 phases:
+//   1. pipelined II=1: M/S powers -> raw-mask numerator/denominator
+//   2. sequential: shared divider computes raw mask per bin
+//   3. pipelined II=1: floor/weight, 0.6/0.4 smoothing, M*sm -> L/R spectra
 // ---------------------------------------------------------------------------
 static void vocal_process() {
 #pragma HLS INLINE off
     for (int k = 0; k < BINS; k++) {
+#pragma HLS PIPELINE II=1
         ap_int<24> lr = g_lRe[k];
         ap_int<24> li = g_lIm[k];
         ap_int<24> rr = g_rRe[k];
@@ -351,10 +484,40 @@ static void vocal_process() {
         ap_int<24> si = sat24(rshift_round_s((ap_int<64>)li - (ap_int<64>)ri, 1));
         ap_uint<32> pm = power_q28(mr, mi);
         ap_uint<32> ps = power_q28(sr, si);
-        ap_uint<17> target = vocal_mask_q16(pm, ps, k);
+        if (pm > ps) {
+            g_vNum[k] = (ap_uint<49>)(((ap_uint<64>)(pm - ps)) << 16);
+        } else {
+            g_vNum[k] = 0;
+        }
+        g_vDen[k] = (ap_uint<34>)((ap_uint<64>)pm + (ap_uint<64>)ps + 1);
+    }
+    for (int k = 0; k < BINS; k++) {
+        g_vRaw[k] = div_clamp_q16((ap_uint<64>)g_vNum[k], (ap_uint<64>)g_vDen[k]);
+    }
+    for (int k = 0; k < BINS; k++) {
+#pragma HLS PIPELINE II=1
+        ap_int<24> lr = g_lRe[k];
+        ap_int<24> li = g_lIm[k];
+        ap_int<24> rr = g_rRe[k];
+        ap_int<24> ri = g_rIm[k];
+        ap_int<24> mr = sat24(rshift_round_s((ap_int<64>)lr + (ap_int<64>)rr, 1));
+        ap_int<24> mi = sat24(rshift_round_s((ap_int<64>)li + (ap_int<64>)ri, 1));
+        ap_uint<17> m = g_vRaw[k];
+        ap_uint<17> fl = (ap_uint<17>)HWDSP_VOCAL_FLOOR_Q16[k];
+        if (m < fl) {
+            m = fl;
+        }
+        ap_uint<17> w = (ap_uint<17>)HWDSP_VOCAL_WEIGHT_Q16[k];
+        ap_uint<17> target;
+        if (w >= 65536) {
+            target = m;
+        } else {
+            ap_uint<34> prod = m * w;
+            target = (ap_uint<17>)rshift_round_u((ap_uint<64>)prod, 16);
+        }
         ap_uint<17> sm = smooth_mask(g_vocalPrev[k], target);
         g_vocalPrev[k] = sm;
-        ap_int<18> sm_s = (ap_int<18>)sm; // 0..65536 fits signed 18 bits
+        ap_int<18> sm_s = (ap_int<18>)sm;
         ap_int<24> orv = sat24(rshift_round_s((ap_int<64>)(mr * sm_s), 16));
         ap_int<24> oiv = sat24(rshift_round_s((ap_int<64>)(mi * sm_s), 16));
         g_lRe[k] = orv;
@@ -363,6 +526,7 @@ static void vocal_process() {
         g_rIm[k] = oiv;
     }
     for (int k = 1; k < FRAME_SIZE / 2; k++) {
+#pragma HLS PIPELINE II=1
         int j = FRAME_SIZE - k;
         ap_int<24> orv = g_lRe[k];
         ap_int<24> oiv = g_lIm[k];
@@ -379,21 +543,20 @@ static void vocal_process() {
 // ---------------------------------------------------------------------------
 static void denoise_reset_smoothing() {
 #pragma HLS INLINE off
-    for (int ch = 0; ch < 2; ch++) {
-        for (int k = 0; k < BINS; k++) {
-            g_dnPow[ch][k] = 0;
-        }
+    for (int k = 0; k < BINS; k++) {
+        g_dnPowL[k] = 0;
+        g_dnPowR[k] = 0;
     }
     g_dnHaveP = 0;
 }
 
 static void denoise_start_learning() {
 #pragma HLS INLINE off
-    for (int ch = 0; ch < 2; ch++) {
-        for (int k = 0; k < BINS; k++) {
-            g_dnAccum[ch][k] = 0;
-            g_dnPsd[ch][k] = 0;
-        }
+    for (int k = 0; k < BINS; k++) {
+        g_dnAccumL[k] = 0;
+        g_dnAccumR[k] = 0;
+        g_dnPsdL[k] = 0;
+        g_dnPsdR[k] = 0;
     }
     g_accumN = 0;
     g_dnReady = 0;
@@ -403,11 +566,11 @@ static void denoise_start_learning() {
 
 static void denoise_abort_learning() {
 #pragma HLS INLINE off
-    for (int ch = 0; ch < 2; ch++) {
-        for (int k = 0; k < BINS; k++) {
-            g_dnAccum[ch][k] = 0;
-            g_dnPsd[ch][k] = 0;
-        }
+    for (int k = 0; k < BINS; k++) {
+        g_dnAccumL[k] = 0;
+        g_dnAccumR[k] = 0;
+        g_dnPsdL[k] = 0;
+        g_dnPsdR[k] = 0;
     }
     g_accumN = 0;
     g_dnReady = 0;
@@ -418,26 +581,24 @@ static void denoise_abort_learning() {
 static void denoise_accumulate_frame() {
 #pragma HLS INLINE off
     for (int k = 0; k < BINS; k++) {
+#pragma HLS PIPELINE II=1
         ap_uint<48> pl = (ap_uint<48>)power_q28(g_lRe[k], g_lIm[k]);
         ap_uint<48> pr = (ap_uint<48>)power_q28(g_rRe[k], g_rIm[k]);
-        g_dnAccum[0][k] = g_dnAccum[0][k] + pl;
-        g_dnAccum[1][k] = g_dnAccum[1][k] + pr;
+        g_dnAccumL[k] = g_dnAccumL[k] + pl;
+        g_dnAccumR[k] = g_dnAccumR[k] + pr;
     }
     g_accumN = g_accumN + 1;
 }
 
 static void denoise_finish_learning() {
 #pragma HLS INLINE off
-    for (int ch = 0; ch < 2; ch++) {
-        for (int k = 0; k < BINS; k++) {
-            ap_uint<64> num = (ap_uint<64>)g_dnAccum[ch][k] + (ap_uint<64>)187;
-            ap_uint<64> q = div_u_bits<42>(num, (ap_uint<64>)LEARN_FRAMES);
-            if (q > (ap_uint<64>)SATU32_MAX) {
-                q = (ap_uint<64>)SATU32_MAX;
-            }
-            g_dnPsd[ch][k] = (ap_uint<32>)q;
-            g_dnAccum[ch][k] = 0;
-        }
+    for (int k = 0; k < BINS; k++) {
+        ap_uint<64> numL = (ap_uint<64>)g_dnAccumL[k] + (ap_uint<64>)187;
+        ap_uint<64> numR = (ap_uint<64>)g_dnAccumR[k] + (ap_uint<64>)187;
+        g_dnPsdL[k] = div_q32(numL, (ap_uint<64>)LEARN_FRAMES);
+        g_dnPsdR[k] = div_q32(numR, (ap_uint<64>)LEARN_FRAMES);
+        g_dnAccumL[k] = 0;
+        g_dnAccumR[k] = 0;
     }
     g_accumN = 0;
     g_dnReady = 1;
@@ -451,62 +612,84 @@ static void denoise_apply_frame(ap_uint<16> strength) {
     if (str > (ap_uint<16>)32768) {
         str = (ap_uint<16>)32768;
     }
-    for (int ch = 0; ch < 2; ch++) {
-        for (int k = 0; k < BINS; k++) {
-            ap_int<24> re = (ch == 0) ? g_lRe[k] : g_rRe[k];
-            ap_int<24> im = (ch == 0) ? g_lIm[k] : g_rIm[k];
-            ap_uint<32> p = power_q28(re, im);
-            if (g_dnHaveP) {
-                p = smooth_power(g_dnPow[ch][k], p);
-            }
-            g_dnPow[ch][k] = p;
-            ap_uint<48> prod = str * g_dnPsd[ch][k];
-            ap_uint<64> an64 = rshift_round_u((ap_uint<64>)prod, 15);
-            if (an64 > (ap_uint<64>)SATU32_MAX) {
-                an64 = (ap_uint<64>)SATU32_MAX;
-            }
-            ap_uint<64> den = (ap_uint<64>)p + 1;
-            ap_uint<17> frac = 0;
-            if (an64 >= den) {
-                frac = 0;
-            } else {
-                ap_uint<64> num = (den - an64) << 16;
-                frac = div_clamp_q16(num, den);
-            }
-            ap_uint<64> rad = ((ap_uint<64>)frac) << 16;
-            ap_uint<24> g24 = isqrt48((ap_uint<48>)rad);
-            ap_uint<64> g = (ap_uint<64>)g24;
-            if (g > 65536) {
-                g = 65536;
-            }
-            if (g < 6554) {
-                g = 6554;
-            }
-            ap_int<18> gs = (ap_int<18>)g; // 6554..65536 fits signed 18 bits
-            ap_int<24> re_o = sat24(rshift_round_s((ap_int<64>)(re * gs), 16));
-            ap_int<24> im_o = sat24(rshift_round_s((ap_int<64>)(im * gs), 16));
-            if (ch == 0) {
-                g_lRe[k] = re_o;
-                g_lIm[k] = im_o;
-            } else {
-                g_rRe[k] = re_o;
-                g_rIm[k] = im_o;
-            }
-            if (k > 0 && k < FRAME_SIZE / 2) {
-                int j = FRAME_SIZE - k;
-                ap_int<24> rj = (ch == 0) ? g_lRe[j] : g_rRe[j];
-                ap_int<24> ij = (ch == 0) ? g_lIm[j] : g_rIm[j];
-                ap_int<24> rjo = sat24(rshift_round_s((ap_int<64>)(rj * gs), 16));
-                ap_int<24> ijo = sat24(rshift_round_s((ap_int<64>)(ij * gs), 16));
-                if (ch == 0) {
-                    g_lRe[j] = rjo;
-                    g_lIm[j] = ijo;
-                } else {
-                    g_rRe[j] = rjo;
-                    g_rIm[j] = ijo;
-                }
-            }
+    // Phase 1 (II=1): power, 0.6/0.4 smoothing, an/den/num for both channels.
+    for (int k = 0; k < BINS; k++) {
+#pragma HLS PIPELINE II=1
+        ap_int<24> lr = g_lRe[k];
+        ap_int<24> li = g_lIm[k];
+        ap_int<24> rr = g_rRe[k];
+        ap_int<24> ri = g_rIm[k];
+        ap_uint<32> pl = power_q28(lr, li);
+        ap_uint<32> pr = power_q28(rr, ri);
+        if (g_dnHaveP) {
+            pl = smooth_power(g_dnPowL[k], pl);
+            pr = smooth_power(g_dnPowR[k], pr);
         }
+        g_dnPowL[k] = pl;
+        g_dnPowR[k] = pr;
+
+        ap_uint<48> prodL = str * g_dnPsdL[k];
+        // str <= 32768 and psd <= 2^32-1, so round(str*psd/2^15) <= 2^32-1
+        // always fits UQ4.28 (no saturation branch needed).
+        ap_uint<64> anL = rshift_round_u((ap_uint<64>)prodL, 15);
+        ap_uint<64> denL = (ap_uint<64>)pl + 1;
+        if (anL >= denL) {
+            g_dnNumL[k] = 0;
+            g_dnDenL[k] = 1;
+        } else {
+            g_dnNumL[k] = (ap_uint<49>)((denL - anL) << 16);
+            g_dnDenL[k] = (ap_uint<34>)denL;
+        }
+
+        ap_uint<48> prodR = str * g_dnPsdR[k];
+        ap_uint<64> anR = rshift_round_u((ap_uint<64>)prodR, 15);
+        ap_uint<64> denR = (ap_uint<64>)pr + 1;
+        if (anR >= denR) {
+            g_dnNumR[k] = 0;
+            g_dnDenR[k] = 1;
+        } else {
+            g_dnNumR[k] = (ap_uint<49>)((denR - anR) << 16);
+            g_dnDenR[k] = (ap_uint<34>)denR;
+        }
+    }
+    // Phase 2 (sequential, shared iterative units): frac division + sqrt gain.
+    for (int k = 0; k < BINS; k++) {
+        ap_uint<17> fL = div_clamp_q16((ap_uint<64>)g_dnNumL[k], (ap_uint<64>)g_dnDenL[k]);
+        ap_uint<24> gL24 = isqrt36((ap_uint<36>)(((ap_uint<64>)fL) << 16));
+        ap_uint<64> gL = (ap_uint<64>)gL24; // <= 65536 (fL <= 65536)
+        if (gL < 6554) {
+            gL = 6554;
+        }
+        g_dnGainL[k] = (ap_uint<17>)gL;
+
+        ap_uint<17> fR = div_clamp_q16((ap_uint<64>)g_dnNumR[k], (ap_uint<64>)g_dnDenR[k]);
+        ap_uint<24> gR24 = isqrt36((ap_uint<36>)(((ap_uint<64>)fR) << 16));
+        ap_uint<64> gR = (ap_uint<64>)gR24; // <= 65536 (fR <= 65536)
+        if (gR < 6554) {
+            gR = 6554;
+        }
+        g_dnGainR[k] = (ap_uint<17>)gR;
+    }
+    // Phase 3 (II=1): apply gain to bins k=0..256 for both channels.
+    for (int k = 0; k < BINS; k++) {
+#pragma HLS PIPELINE II=1
+        ap_int<18> gL = (ap_int<18>)g_dnGainL[k];
+        ap_int<18> gR = (ap_int<18>)g_dnGainR[k];
+        g_lRe[k] = sat24(rshift_round_s((ap_int<64>)(g_lRe[k] * gL), 16));
+        g_lIm[k] = sat24(rshift_round_s((ap_int<64>)(g_lIm[k] * gL), 16));
+        g_rRe[k] = sat24(rshift_round_s((ap_int<64>)(g_rRe[k] * gR), 16));
+        g_rIm[k] = sat24(rshift_round_s((ap_int<64>)(g_rIm[k] * gR), 16));
+    }
+    // Phase 4 (II=1): apply gain to conjugate mirror bins 512-k (k=1..255).
+    for (int k = 1; k < FRAME_SIZE / 2; k++) {
+#pragma HLS PIPELINE II=1
+        int j = FRAME_SIZE - k;
+        ap_int<18> gL = (ap_int<18>)g_dnGainL[k];
+        ap_int<18> gR = (ap_int<18>)g_dnGainR[k];
+        g_lRe[j] = sat24(rshift_round_s((ap_int<64>)(g_lRe[j] * gL), 16));
+        g_lIm[j] = sat24(rshift_round_s((ap_int<64>)(g_lIm[j] * gL), 16));
+        g_rRe[j] = sat24(rshift_round_s((ap_int<64>)(g_rRe[j] * gR), 16));
+        g_rIm[j] = sat24(rshift_round_s((ap_int<64>)(g_rIm[j] * gR), 16));
     }
     g_dnHaveP = 1;
 }
@@ -520,22 +703,27 @@ static void biquad_process(ap_int<32> ql, ap_int<32> qr,
     ap_int<32> x0 = ql;
     ap_int<32> x1 = qr;
     for (int s = 0; s < BIQUAD_STAGES; s++) {
-        for (int ch = 0; ch < 2; ch++) {
-            ap_int<32> xin = (ch == 0) ? x0 : x1;
-            ap_int<64> acc = (ap_int<64>)(xin * g_bqCoef[s][0]) + g_bqS1[s][ch];
-            ap_int<32> y = sat32(rshift_round_s(acc, 23));
-            ap_int<64> n1 = (ap_int<64>)(xin * g_bqCoef[s][1])
-                          - (ap_int<64>)(g_bqCoef[s][3] * y) + g_bqS2[s][ch];
-            ap_int<64> n2 = (ap_int<64>)(xin * g_bqCoef[s][2])
-                          - (ap_int<64>)(g_bqCoef[s][4] * y);
-            g_bqS1[s][ch] = n1;
-            g_bqS2[s][ch] = n2;
-            if (ch == 0) {
-                x0 = y;
-            } else {
-                x1 = y;
-            }
-        }
+#pragma HLS PIPELINE
+        ap_int<64> acc0 = (ap_int<64>)(x0 * g_bqCoef[s][0]) + g_bqS1[s][0];
+        ap_int<32> y0 = sat32(rshift_round_s(acc0, 23));
+        ap_int<64> n10 = (ap_int<64>)(x0 * g_bqCoef[s][1])
+                       - (ap_int<64>)(g_bqCoef[s][3] * y0) + g_bqS2[s][0];
+        ap_int<64> n20 = (ap_int<64>)(x0 * g_bqCoef[s][2])
+                       - (ap_int<64>)(g_bqCoef[s][4] * y0);
+        g_bqS1[s][0] = n10;
+        g_bqS2[s][0] = n20;
+
+        ap_int<64> acc1 = (ap_int<64>)(x1 * g_bqCoef[s][0]) + g_bqS1[s][1];
+        ap_int<32> y1 = sat32(rshift_round_s(acc1, 23));
+        ap_int<64> n11 = (ap_int<64>)(x1 * g_bqCoef[s][1])
+                       - (ap_int<64>)(g_bqCoef[s][3] * y1) + g_bqS2[s][1];
+        ap_int<64> n21 = (ap_int<64>)(x1 * g_bqCoef[s][2])
+                       - (ap_int<64>)(g_bqCoef[s][4] * y1);
+        g_bqS1[s][1] = n11;
+        g_bqS2[s][1] = n21;
+
+        x0 = y0;
+        x1 = y1;
     }
     yl = x0;
     yr = x1;
@@ -544,23 +732,39 @@ static void biquad_process(ap_int<32> ql, ap_int<32> qr,
 // ---------------------------------------------------------------------------
 // Spectrum analyzer (1024-pt Hann FFT, 512 bins, 20 Hz over output frames)
 // ---------------------------------------------------------------------------
-static void spectrum_compute() {
+static void spectrum_compute(int snapStart) {
 #pragma HLS INLINE off
     for (int i = 0; i < SPEC_SIZE; i++) {
-        int idx = g_specPos + i;
-        if (idx >= SPEC_SIZE) {
-            idx = idx - SPEC_SIZE;
+#pragma HLS PIPELINE II=1
+        int idx = snapStart + i;
+        if (idx >= SPEC_RING) {
+            idx = idx - SPEC_RING;
         }
+        int r = bitrev10(i);
         ap_int<64> prod = g_specRing[idx] * (ap_int<16>)HWDSP_HANN1024[i];
-        g_specRe[i] = sat24(rshift_round_s(prod, 15));
-        g_specIm[i] = 0;
+        g_wReA[r] = sat24(rshift_round_s(prod, 15));
+        g_wImA[r] = 0;
     }
-    fft_fixed<SPEC_SIZE>(g_specRe, g_specIm, false);
+    fft_stages<SPEC_SIZE>(g_wReA, g_wImA, g_wReB, g_wImB, false);
+    // N=1024 has 10 stages -> result is in buf A.
+    // Phase A (II=1): squared magnitude |X|^2.
     for (int k = 0; k < SPEC_BINS; k++) {
-        ap_int<48> rr = g_specRe[k] * g_specRe[k];
-        ap_int<48> ii = g_specIm[k] * g_specIm[k];
-        ap_uint<64> sq = (ap_uint<64>)rr + (ap_uint<64>)ii;
-        ap_uint<24> h = isqrt48((ap_uint<48>)sq);
+#pragma HLS PIPELINE II=1
+        ap_int<24> re = g_wReA[k];
+        ap_int<24> im = g_wImA[k];
+        ap_int<48> rr = re * re;
+        ap_int<48> ii = im * im;
+        g_specSq[k] = (ap_uint<48>)((ap_uint<64>)rr + (ap_uint<64>)ii);
+    }
+    // Phase B (sequential, shared radix-4 sqrt): h = isqrt(sq).
+    for (int k = 0; k < SPEC_BINS; k++) {
+        ap_uint<24> h = isqrt48((ap_uint<48>)g_specSq[k]);
+        g_specSq[k] = (ap_uint<48>)h;
+    }
+    // Phase C (II=1): magnitude = clamp(round(h*131070, 21), 0, 65535).
+    for (int k = 0; k < SPEC_BINS; k++) {
+#pragma HLS PIPELINE II=1
+        ap_uint<24> h = (ap_uint<24>)g_specSq[k];
         ap_uint<42> prod = h * (ap_uint<18>)131070;
         ap_uint<64> mag = rshift_round_u((ap_uint<64>)prod, 21);
         if (mag > 65535) {
@@ -568,7 +772,8 @@ static void spectrum_compute() {
         }
         g_specBins[k] = (ap_uint<16>)mag;
     }
-    g_specSeq = g_specSeq + 1;
+    // g_specSeq increments in the top function after the last m_spec beat is
+    // accepted, so the sequence number marks a fully emitted snapshot.
 }
 
 // ---------------------------------------------------------------------------
@@ -588,11 +793,21 @@ static void reset_state() {
     }
     for (int k = 0; k < BINS; k++) {
         g_vocalPrev[k] = 0;
-        for (int ch = 0; ch < 2; ch++) {
-            g_dnAccum[ch][k] = 0;
-            g_dnPsd[ch][k] = 0;
-            g_dnPow[ch][k] = 0;
-        }
+        g_vNum[k] = 0;
+        g_vDen[k] = 0;
+        g_vRaw[k] = 0;
+        g_dnAccumL[k] = 0;
+        g_dnAccumR[k] = 0;
+        g_dnPsdL[k] = 0;
+        g_dnPsdR[k] = 0;
+        g_dnPowL[k] = 0;
+        g_dnPowR[k] = 0;
+        g_dnNumL[k] = 0;
+        g_dnNumR[k] = 0;
+        g_dnDenL[k] = 0;
+        g_dnDenR[k] = 0;
+        g_dnGainL[k] = 0;
+        g_dnGainR[k] = 0;
     }
     for (int s = 0; s < BIQUAD_STAGES; s++) {
         for (int ch = 0; ch < 2; ch++) {
@@ -600,13 +815,12 @@ static void reset_state() {
             g_bqS2[s][ch] = 0;
         }
     }
-    for (int i = 0; i < SPEC_SIZE; i++) {
+    for (int i = 0; i < SPEC_RING; i++) {
         g_specRing[i] = 0;
-        g_specRe[i] = 0;
-        g_specIm[i] = 0;
     }
     for (int k = 0; k < SPEC_BINS; k++) {
         g_specBins[k] = 0;
+        g_specSq[k] = 0;
     }
     g_frameIdx = 0;
     g_specPos = 0;
@@ -681,6 +895,47 @@ void audio_dsp_core(
 #pragma HLS INTERFACE ap_none port=stat_spectrum_seq
 #pragma HLS INTERFACE ap_none port=stat_error_sticky
 
+    // Large state arrays: block RAM. Pipelined II=1 phases access each array
+    // at most 1R+1W per cycle (ram_t2p); ping-pong FFT buffers need 2 same-
+    // direction accesses per cycle per bank.
+#pragma HLS BIND_STORAGE variable=g_inL type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_inR type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_lRe type=ram_t2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_lIm type=ram_t2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_rRe type=ram_t2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_rIm type=ram_t2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_olaL type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_olaR type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_vocalPrev type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_vNum type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_vDen type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_vRaw type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_dnAccumL type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_dnAccumR type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_dnPsdL type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_dnPsdR type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_dnPowL type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_dnPowR type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_dnNumL type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_dnNumR type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_dnDenL type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_dnDenR type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_dnGainL type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_dnGainR type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_specRing type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_specBins type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_specSq type=ram_s2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_wReA type=ram_t2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_wImA type=ram_t2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_wReB type=ram_t2p impl=bram
+#pragma HLS BIND_STORAGE variable=g_wImB type=ram_t2p impl=bram
+#pragma HLS BIND_STORAGE variable=HWDSP_TWRE type=rom_1p impl=bram
+#pragma HLS BIND_STORAGE variable=HWDSP_TWIM type=rom_1p impl=bram
+#pragma HLS BIND_STORAGE variable=HWDSP_HANN512 type=rom_1p impl=bram
+#pragma HLS BIND_STORAGE variable=HWDSP_HANN1024 type=rom_1p impl=bram
+#pragma HLS BIND_STORAGE variable=HWDSP_VOCAL_FLOOR_Q16 type=rom_1p impl=bram
+#pragma HLS BIND_STORAGE variable=HWDSP_VOCAL_WEIGHT_Q16 type=rom_1p impl=bram
+
     // Snapshot config for the whole invocation.
     ap_uint<5> ctrl = cfg_ctrl;
     ap_uint<1> soft = cfg_soft_reset;
@@ -723,10 +978,12 @@ void audio_dsp_core(
 
     // ---- 1. Shift input window by one hop and accept 128 new frames ----
     for (int i = 0; i < FRAME_SIZE - HOP; i++) {
+#pragma HLS PIPELINE II=1
         g_inL[i] = g_inL[i + HOP];
         g_inR[i] = g_inR[i + HOP];
     }
     for (int i = 0; i < HOP; i++) {
+#pragma HLS PIPELINE II=1 style=flp
         hwdsp_axis32_t v = s_axis.read();
         ap_uint<32> d = v.data;
         ap_int<16> ls = (ap_int<16>)(d & 0xFFFF);
@@ -735,17 +992,34 @@ void audio_dsp_core(
         g_inR[FRAME_SIZE - HOP + i] = ((ap_int<24>)rs) << 6;
     }
 
-    // ---- 2. Window + forward FFT L/R ----
+    // ---- 2. Window + forward FFT L/R (ping-pong work buffers; 9 stages
+    //         leave the result in B) ----
     for (int i = 0; i < FRAME_SIZE; i++) {
+#pragma HLS PIPELINE II=1
         ap_int<64> wlProd = g_inL[i] * (ap_int<16>)HWDSP_HANN512[i];
-        ap_int<64> wrProd = g_inR[i] * (ap_int<16>)HWDSP_HANN512[i];
-        g_lRe[i] = sat24(rshift_round_s(wlProd, 15));
-        g_lIm[i] = 0;
-        g_rRe[i] = sat24(rshift_round_s(wrProd, 15));
-        g_rIm[i] = 0;
+        int r = bitrev9(i);
+        g_wReA[r] = sat24(rshift_round_s(wlProd, 15));
+        g_wImA[r] = 0;
     }
-    fft_fixed<FRAME_SIZE>(g_lRe, g_lIm, false);
-    fft_fixed<FRAME_SIZE>(g_rRe, g_rIm, false);
+    fft_stages<FRAME_SIZE>(g_wReA, g_wImA, g_wReB, g_wImB, false);
+    for (int i = 0; i < FRAME_SIZE; i++) {
+#pragma HLS PIPELINE II=1
+        g_lRe[i] = g_wReB[i];
+        g_lIm[i] = g_wImB[i];
+    }
+    for (int i = 0; i < FRAME_SIZE; i++) {
+#pragma HLS PIPELINE II=1
+        ap_int<64> wrProd = g_inR[i] * (ap_int<16>)HWDSP_HANN512[i];
+        int r = bitrev9(i);
+        g_wReA[r] = sat24(rshift_round_s(wrProd, 15));
+        g_wImA[r] = 0;
+    }
+    fft_stages<FRAME_SIZE>(g_wReA, g_wImA, g_wReB, g_wImB, false);
+    for (int i = 0; i < FRAME_SIZE; i++) {
+#pragma HLS PIPELINE II=1
+        g_rRe[i] = g_wReB[i];
+        g_rIm[i] = g_wImB[i];
+    }
 
     // ---- 3. Vocal extraction (optional) ----
     if (ctrl[1]) {
@@ -765,17 +1039,33 @@ void audio_dsp_core(
         denoise_apply_frame(strength);
     }
 
-    // ---- 5. Inverse FFT L/R ----
-    fft_fixed<FRAME_SIZE>(g_lRe, g_lIm, true);
-    fft_fixed<FRAME_SIZE>(g_rRe, g_rIm, true);
-
-    // ---- 6. Synthesis window + overlap-add ----
+    // ---- 5. Inverse FFT L/R + synthesis window + overlap-add ----
+    //         (load bit-reversed into A; 9 inverse stages -> result in B;
+    //          the inverse imaginary part is not needed for OLA.)
     for (int i = 0; i < FRAME_SIZE; i++) {
-        ap_int<64> wlProd = g_lRe[i] * (ap_int<16>)HWDSP_HANN512[i];
-        ap_int<64> wrProd = g_rRe[i] * (ap_int<16>)HWDSP_HANN512[i];
+#pragma HLS PIPELINE II=1
+        int r = bitrev9(i);
+        g_wReA[r] = g_lRe[i];
+        g_wImA[r] = g_lIm[i];
+    }
+    fft_stages<FRAME_SIZE>(g_wReA, g_wImA, g_wReB, g_wImB, true);
+    for (int i = 0; i < FRAME_SIZE; i++) {
+#pragma HLS PIPELINE II=1
+        ap_int<64> wlProd = g_wReB[i] * (ap_int<16>)HWDSP_HANN512[i];
         ap_int<24> ywl = sat24(rshift_round_s(wlProd, 15));
-        ap_int<24> ywr = sat24(rshift_round_s(wrProd, 15));
         g_olaL[i] = sat26((ap_int<64>)g_olaL[i] + (ap_int<64>)ywl);
+    }
+    for (int i = 0; i < FRAME_SIZE; i++) {
+#pragma HLS PIPELINE II=1
+        int r = bitrev9(i);
+        g_wReA[r] = g_rRe[i];
+        g_wImA[r] = g_rIm[i];
+    }
+    fft_stages<FRAME_SIZE>(g_wReA, g_wImA, g_wReB, g_wImB, true);
+    for (int i = 0; i < FRAME_SIZE; i++) {
+#pragma HLS PIPELINE II=1
+        ap_int<64> wrProd = g_wReB[i] * (ap_int<16>)HWDSP_HANN512[i];
+        ap_int<24> ywr = sat24(rshift_round_s(wrProd, 15));
         g_olaR[i] = sat26((ap_int<64>)g_olaR[i] + (ap_int<64>)ywr);
     }
 
@@ -783,6 +1073,8 @@ void audio_dsp_core(
     g_frameIdx = g_frameIdx + 1;
     bool emitted_snapshot = false;
     if (g_frameIdx >= (FRAME_SIZE / HOP)) {
+        bool snapDue = false;
+        int snapStart = 0;
         for (int j = 0; j < HOP; j++) {
             ap_int<64> ol = rshift_round_s((ap_int<64>)(g_olaL[j] * (ap_int<21>)699051), 16);
             ap_int<64> orr = rshift_round_s((ap_int<64>)(g_olaR[j] * (ap_int<21>)699051), 16);
@@ -801,19 +1093,24 @@ void audio_dsp_core(
                 sr = clamp16(rshift_round_s(orr, 6));
             }
 
-            // Spectrum ring push (always advances while streaming).
+            // Spectrum ring push (always advances while streaming). The ring
+            // is 1024+128 deep so the 1024-sample snapshot window is still
+            // intact after the remaining frames of this hop are pushed.
             ap_int<32> mono = ((ap_int<32>)sl + (ap_int<32>)sr) << 5;
             g_specRing[g_specPos] = (ap_int<24>)mono;
             g_specPos = g_specPos + 1;
-            if (g_specPos == SPEC_SIZE) {
+            if (g_specPos == SPEC_RING) {
                 g_specPos = 0;
             }
             g_specTick = g_specTick + 1;
             if (g_specTick == SPEC_PERIOD) {
                 g_specTick = 0;
                 if (ctrl[3]) {
-                    spectrum_compute();
-                    emitted_snapshot = true;
+                    snapDue = true;
+                    snapStart = g_specPos - SPEC_SIZE;
+                    if (snapStart < 0) {
+                        snapStart = snapStart + SPEC_RING;
+                    }
                 }
             }
 
@@ -826,11 +1123,18 @@ void audio_dsp_core(
             o.last = (j == (HOP - 1)) ? 1 : 0;
             m_axis.write(o);
         }
+        // Snapshot FFT runs once after the fixed 128-frame output loop so the
+        // hop's hot loop has no conditional heavy call and bounded latency.
+        if (snapDue) {
+            spectrum_compute(snapStart);
+            emitted_snapshot = true;
+        }
     }
 
     // ---- 8. Emit 512 spectrum bins when a snapshot completed ----
     if (emitted_snapshot) {
         for (int k = 0; k < SPEC_BINS; k++) {
+#pragma HLS PIPELINE II=1 style=flp
             hwdsp_axis16_t o;
             o.data = g_specBins[k];
             o.keep = 0x3;
@@ -838,14 +1142,17 @@ void audio_dsp_core(
             o.last = (k == (SPEC_BINS - 1)) ? 1 : 0;
             m_spec.write(o);
         }
+        g_specSeq = g_specSeq + 1;
     }
 
     // ---- 9. Advance OLA window by one hop ----
     for (int i = 0; i < FRAME_SIZE - HOP; i++) {
+#pragma HLS PIPELINE II=1
         g_olaL[i] = g_olaL[i + HOP];
         g_olaR[i] = g_olaR[i + HOP];
     }
     for (int i = FRAME_SIZE - HOP; i < FRAME_SIZE; i++) {
+#pragma HLS PIPELINE II=1
         g_olaL[i] = 0;
         g_olaR[i] = 0;
     }
