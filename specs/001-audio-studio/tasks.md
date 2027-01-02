@@ -82,7 +82,9 @@
 
 US2 acceptance scenarios pass; spectrum peak within ±1 bin; SNR +6 dB; vocal mask criteria met.
 
-## Phase 5: US3 — KWS Model, Go Reference, PL NPU (P3)
+## Phase 5: US3 — [SUPERSEDED by Phase 9 architecture B] KWS Model, Go Reference, PL NPU (P3)
+
+> **2027-01-02:** 用户选择 B（PC 本地 ASR、板端调用、中英文歌词字幕）。本 Phase 的 T039–T052 中 KWS/NPU/模型训练部分**不再执行**；由 Phase 9 替代。US3 的新定义见 `spec.md` 修订段与 `research.md` D12。
 
 **Goal**: 10-keyword + unknown int8 KWS working in Go reference and PL RTL; new image reports `pl_ready=1`; PC KWS page displays results; RTL/Go/Python bit-exact.
 
@@ -144,6 +146,23 @@ New image boots without manual steps; CI green; hardware + image artifacts exist
 - [ ] T070 [US3/US4] RTL/Vivado: add `LEDS` R/W register at 0x000C and `output logic [3:0] led_n = ~LEDS`; add XDC pins J14/K14/J18/H18 LVCMOS33 for `led_n[0..3]`; XSim check reset/low-active; no other PL IO.
 - [ ] T071 [US4] Board verification: observe LED patterns 0000/0001/0011/0101/0111/1111 and error patterns while toggling stream/EQ/vocal/denoise/KWS/errors; record in `artifacts/acceptance/leds.json` and `docs/acceptance.md`.
 - [ ] T072 Docs/UI: document LED table + active-low pins in `docs/board-setup.md`/`docs/acceptance.md`; optionally show the same 4-bit state in PC status page (computed from status/config) without protocol change.
+
+---
+
+## Phase 9: Architecture B — PC Local ASR (Chinese/English) + Board API Call + LED ASR Bit
+
+> **优先执行；覆盖 Phase 5 的 KWS/NPU 任务。** ASR 是 PC 本地服务，不在板子上运行。
+
+- [ ] T073 [US3] Protocol/contracts: remove KWS payload/labels, add `FlagASR` (bit2), `ASR_RESULT` type 11 (1024 B, UTF-8, language zh/en/unknown), ACK status 6 = ASR unavailable; update golden tests (`internal/protocol`; coordinator may pre-land; verify).
+- [ ] T074 [US3] `asr/` local PC service (Python + `faster-whisper`, `uv`): `POST /v1/transcribe` accepts raw 48 kHz stereo S16LE window + query `start_ms, window_ms, rate, channels, language=auto|zh|en`; returns JSON `{status,text,language,window_start_ms,window_end_ms,error?}`; `/health`; model configurable (`small` default; docs recommend `medium/large-v3` on GPU); UTF-8 Chinese/English tests + mock backend tests; run instructions (`asr/README.md`) and firewall/`192.168.7.1:8765`.
+- [ ] T075 [US3] Board ASR client (`internal/asr`, `cmd/audio-noded`): `--asr-url` (empty default), `--asr-language auto|zh|en`; when CONFIG ASR enabled, buffer 48k stereo and every 1 s POST last 3 s (overlap) with 10 s timeout; parse JSON; send `ASR_RESULT` with `result_seq/window/language/status/text`; error/timeout emits status=1 and sets ATTN, does not affect audio; CONFIG ASR with empty URL returns ACK status 6; tests with mock HTTP server (zh/en/error/timeout).
+- [ ] T076 [US3] Remove KWS/PL NPU from board: delete/replace `internal/kws` and NPU inference; add `internal/pl` (or `audio_ctrl`) `/dev/mem` client for VERSION/ID/LEDS; map LEDs bit2=ASR ready, bit3 attention incl. ASR error; keep biquad/vocal/denoise/spectrum stream; update tests.
+- [ ] T077 [PC] `cmd/audio-link` + `frontend`: replace KWS page with **歌词/字幕** page (ASR enable toggle, language auto/中文/English selector, rolling UTF-8 subtitles with window timestamps, language tag, error/empty status, history); parse `ASR_RESULT` type 11; send `FlagASR`; **multi-format decode via ffmpeg** (`ffmpeg -i file -f s16le -ac 2 -ar 48000 -`), keep pure-Go WAV/MP3 fallback; tests for Chinese/English mock results + formats (WAV/MP3/FLAC/OGG/M4A/AAC generated via ffmpeg if available; otherwise document).
+- [ ] T078 [PL/Image] Replace `audio_npu` with `audio_ctrl`: RTL AXI4-Lite (ID 0x41554449, VERSION 0x00010000, LEDS 0x000C), `led_n[3:0]=~LEDS[3:0]`, XDC J14/K14/J18/H18 LVCMOS33; `hardware/bd/rebuild.tcl` PS7 (UART1/GEM0 PHY3/SD0/DDR/FCLK0 100MHz/GP0) + AXI interconnect + `audio_ctrl` at `0x4000_0000`; XSim LED test; update Yocto layer/workflows/docs to remove KWS model/NPU references and add ASR config; new `.wic.xz` + `BOOT.BIN`.
+- [ ] T079 [Docs/Setup] Document local ASR service startup (`uv run ...`, model/language options, CPU/GPU tips, Windows firewall `New-NetFirewallRule` for TCP 8765 on 192.168.7.1), board `--asr-url http://192.168.7.1:8765`, Chinese/English usage, LED bit2 ASR meaning, latency expectations; update `quickstart.md`, `README.md`, `docs/board-setup.md`, `docs/ci.md`.
+- [ ] T080 [Acceptance] Board/PC ASR acceptance: stream a Chinese song/speech WAV and an English WAV (various formats via ffmpeg), verify subtitles appear in correct language, UTF-8 intact, language tag `zh`/`en`, window timestamps; error path (ASR service stopped → status=1, audio continues, LED ATTN); 10-min long run; record `artifacts/acceptance/asr-zh-en.json` and LED patterns. 
+
+> **Optional/out of scope:** board-side KWS/NPU and 10-word model are removed from this feature under B. Keep only if the user later asks for a separate optional demo.
 
 ---
 

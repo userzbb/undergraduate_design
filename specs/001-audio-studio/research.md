@@ -74,6 +74,13 @@
 - **理由**：用户要求用 4 LED 亮灭组合表示实现状态；LED 是 PL 物理 IO（非 MIO/EMIO），接在现有寄存器最省资源；低有效极性已按板级表核对（Bank35 默认 3.3V）。所有组合含义固定，便于上板目测与验收（0000/0001/0011/0101/0111/1111）。
 - **否决**：用 EMIO 或额外 GPIO IP（不需要，AXI-Lite 已存在）；用 LED 闪烁编码（用户只要求亮灭组合且闪烁难验收）；把状态位塞进协议 STATUS flags（会改协议且 PC 无需依赖 LED 状态）。
 
+## D12. 架构修订 B：PC 本地 ASR + 板端调用（取代 KWS/PL NPU）
+
+- **决定**：用户选择 B：PC 运行本地 ASR 服务（Python `asr/`，`faster-whisper` 或兼容引擎，支持中/英文自动检测及 `zh`/`en` 强制）；板端 `audio-noded` 用 HTTP 调 `${asr-url}/v1/transcribe`，把结果用 `ASR_RESULT`（type 11）发给客户端；PC 客户端新增歌词/字幕页面，文件格式由 ffmpeg 解码。PL 取消 KWS/NPU，仅保留 `audio_ctrl`（LEDS/VERSION/ID）驱动 4 LED。
+- **理由**：Zynq-7020 PL 无法实时运行通用多语言 ASR；本地 PC ASR 效果/语言能力远好于 10 词 KWS；板端负责流式缓冲/DSP/调用，保留“板子调用本地云端 API”的架构演示；LED 仍可表示流/处理/ASR/告警。
+- **取舍**：需 PC 开机并运行 ASR 服务；网络直连 192.168.7.1:8765 需放行；字幕延迟取决于 ASR 模型/硬件（GPU 推荐 `small/medium`，CPU 可用 `base/small`）；歌曲带伴奏时建议 PC 端可选人声分离（后续增强），板子中置掩蔽仅作辅助。
+- **否决**：板端 PL KWS（无法识别歌曲歌词/多语言）；板端运行 Whisper/FunASR（资源不足）；云端公网 API（隐私/联网/费用，用户选择本地）。
+
 ## 开放问题
 
 无。`spec.md` 的假设与上文 D1–D10 已覆盖实现所需决定；执行中如发现与板卡/工具链事实冲突，必须记录证据并更新本文件与 plan/contracts。

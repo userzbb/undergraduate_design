@@ -4,6 +4,8 @@
 
 所有多字节整数/浮点均为 **little-endian**。协议实现位于 `internal/protocol/`；本文件是实体与字段的定义来源。
 
+> **2027-01-02 修订 B**：KWS/KWSResult/ModelSpec 实体不再使用；ASR 由 PC 本地服务完成，板端通过 `ASR_RESULT`（type 11，1024 B，`result_seq/window_start_ms/window_end_ms/text_len/status/flags/language[8]/text[1000]`）回传 UTF-8 字幕；`Config.flags` bit2=`ASR`；`Status.flags` bit3=`asr_ready`、bit7=`asr_active`；ACK status 6=`ASR service unavailable`。PL 实体改为 `audio_ctrl`（ID/VERSION/LEDS），完整定义见 `contracts/npu-registers.md`。
+
 ## 1. 会话与流
 
 ### AudioStream

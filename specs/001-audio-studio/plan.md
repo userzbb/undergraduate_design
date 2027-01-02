@@ -6,6 +6,8 @@
 
 ## Summary
 
+> **2027-01-02 架构修订 B（覆盖下方旧 KWS/NPU 设计）**：PC 本地运行 ASR 服务（支持中文/英文），板端调用 HTTP API 并通过 UDP `ASR_RESULT`（type 11）把字幕回传客户端；客户端增加字幕页与 ffmpeg 多格式解码。PL 仅保留 `audio_ctrl`（VERSION/LEDS/ID）驱动 4 LED；ML/KWS/PL NPU 训练与 RTL 任务取消（tasks Phase 9 替代）。详见 `contracts/npu-registers.md`（已修订为 PL/ASR 契约）和 `research.md` D12。
+
 在全新 orphan 分支上从零构建一个实时音频处理系统：Windows 11 的 Go + Wails 客户端 `audio-link.exe` 选择 WAV/MP3，按 5 ms 块经 UDP 把 48 kHz 立体声 PCM 发给 Zynq AX7Z020 板子；板端 Go 守护进程 `audio-noded` 执行 biquad EQ、立体声中置人声提取、平稳谱减降噪、1024 点 FFT 频谱，以及 16 kHz VAD/log-mel 特征；KWS CNN（10 关键词 + unknown，int8）由 PL 自研 NPU 通过 AXI4-Lite `/dev/mem` 推理；客户端实时播放回传音频并显示频谱/关键词/状态。最终交付新 Vivado 工程、新 Xilinx XSA、SDT/机器配置/Yocto layer、`.wic.xz` + `BOOT.BIN`、CI/Release。
 
 核心取舍：**PS Go 负责 48 kHz DSP 与流控，PL 只实现计算量最大的 KWS CNN NPU**。Cortex-A9 对 48 kHz 滤波/STFT 余量充足；把滤波器搬进 PL 需要额外 DMA/时序/驱动复杂度而没有显著收益。M1/M2 可把 `audio-noded` SCP 到现有 Linux 临时验证；M3/M4 必须用新项目生成的 `BOOT.BIN` + `.wic.xz` 验收。
