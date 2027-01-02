@@ -95,7 +95,7 @@
 - **FR-007**: 板端 MUST 对 L/R 声道逐级执行 biquad 滤波并限幅，输出饱和采样计入 `clipped_samples`。
 - **FR-008**: 板端 MUST 实现立体声中心人声提取（512 点 STFT，hop 128，Hann，中置掩蔽），启用时输出居中单声道。
 - **FR-009**: 板端 MUST 实现平稳噪声谱减（1 s 噪声学习、强度 0–100），未学习时拒绝开启降噪。
-- **FR-010**: 板端 MUST 对最终输出每 50 ms 计算 1024 点 FFT 并发送 512 个归一化幅度 bin（0–12 kHz）。
+- **FR-010**: 板端 MUST 对最终输出每 50 ms 计算 1024 点 FFT 并发送 512 个归一化幅度 bin（0–24 kHz，每个 bin 46.875 Hz）。
 - **FR-011**（修订 B）: 板端 MUST 实现本地 ASR 客户端：在 ASR 开启时，每 1 s 取最近 3 s 的 48 kHz 立体声窗口 POST 到 PC `--asr-url` 的 `/v1/transcribe`（支持 `language=auto|zh|en`），并把 UTF-8 文本以 `ASR_RESULT` type 11 回传；超时/错误发送 status=1 且不影响音频/DSP。
 - **FR-012**（修订 B）: PC 本地 ASR 服务 MUST 支持**中文和英文**识别（自动检测/强制语言），支持 UTF-8 字幕输出；客户端提供歌词/字幕页面并显示语言/窗口时间/最近结果；测试覆盖中文和英文样例。支持 WAV/MP3/FLAC/OGG/AAC/M4A（PC 端 ffmpeg 解码）。
 - **FR-013**（修订 B）: PL MUST 实现最小 AXI4-Lite 控制器 `audio_ctrl`（基址 `0x4000_0000`，VERSION 0x00010000，LEDS 0x000C，ID 0x41554449），顶层 `led_n[3:0]` 低有效驱动 LED1..LED4（J14/K14/J18/H18，Bank35 LVCMOS33）；不包含 KWS/NPU 计算。

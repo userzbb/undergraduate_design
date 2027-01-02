@@ -129,7 +129,7 @@
 | 0 | uint32 | `sample_index` | 输出端每声道已处理帧数 |
 | 4 | uint16 | `bins` | 512 |
 | 6 | uint16 | `reserved` | 0 |
-| 8 | [512]uint16 | `magnitude` | 0..65535 线性幅度，bin k = k×23.4375 Hz |
+| 8 | [512]uint16 | `magnitude` | 0..65535 线性幅度，bin k = k×46.875 Hz |
 
 ### KwsResult（24 B）
 | 偏移 | 类型 | 字段 | 说明 |
