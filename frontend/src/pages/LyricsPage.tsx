@@ -127,7 +127,11 @@ export function LyricsPage() {
             <Switch
               checked={draft.asr}
               label="启用 ASR 识别"
-              onChange={(next) => updateDraft((d) => ({ ...d, asr: next }))}
+              disabled={ready === false && !draft.asr}
+              onChange={(next) => {
+                if (ready === false && next) return;
+                updateDraft((d) => ({ ...d, asr: next }));
+              }}
             />
           </div>
 
@@ -210,20 +214,28 @@ export function LyricsPage() {
             </div>
           )}
 
-          {asrUnavailable && (
+          {ready === false && (
             <Alert tone="warn">
               {local
-                ? `本机 ASR 服务不可用${state.localAsr.message ? `（${state.localAsr.message}）` : ""}：请确认本机 ASR 服务已启动（${state.localAsrUrl}），或在“连接与诊断”中修改地址；此时应用开启 ASR 的配置会被拒绝。`
-                : "ASR 服务当前不可用：请确认板端已配置 --asr-url 且本机 ASR 服务已启动；此时应用开启 ASR 的配置会被板端拒绝。"}
+                ? `本机 ASR 服务当前不可用${state.localAsr.checked && state.localAsr.message ? `（${state.localAsr.message}）` : ""}：可在“连接与诊断”一键启动本机 ASR 服务。EQ、人声提取、降噪与播放不受影响；ASR 保持关闭，其它设置仍可正常应用。`
+                : "板端 ASR 当前不可用（请检查板端 --asr-url 与本机 ASR 服务）。EQ、人声提取、降噪与播放不受影响；ASR 保持关闭，其它设置仍可正常应用。"}
             </Alert>
           )}
-          {ready === null && draft.asr && (
+          {asrUnavailable && (
+            <div className="notice-line">
+              <Icon name="info" size={14} />
+              <span>
+                当前草稿开启了 ASR，但服务尚未就绪：应用配置时会保持 ASR 关闭，其它更改照常生效；服务就绪后重新开启并应用即可。
+              </span>
+            </div>
+          )}
+          {ready === null && (draft.asr || local) && (
             <div className="notice-line">
               <Icon name="info" size={14} />
               <span>
                 {local
-                  ? "尚未检查本机 ASR 服务健康状态：点击“重新检查”，开始播放前也会自动检查。"
-                  : "尚未收到板端状态：开始播放后才会确认 ASR 服务是否就绪。"}
+                  ? "尚未确认本机 ASR 服务状态：若服务不可用，应用配置时会自动保持 ASR 关闭，其它设置不受影响。"
+                  : "尚未收到板端状态：若板端 ASR 未就绪，应用配置时会自动保持 ASR 关闭，其它设置不受影响。"}
               </span>
             </div>
           )}

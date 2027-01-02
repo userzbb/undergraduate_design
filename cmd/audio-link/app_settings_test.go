@@ -16,7 +16,12 @@ import (
 func newTestApp(t *testing.T) *App {
 	t.Helper()
 	app := newAppWithSettingsPath(filepath.Join(t.TempDir(), "settings.json"))
-	t.Cleanup(app.cancelPendingSave)
+	t.Cleanup(func() {
+		app.cancelPendingSave()
+		if app.asrService != nil {
+			_ = app.asrService.Stop()
+		}
+	})
 	return app
 }
 
@@ -79,6 +84,10 @@ func TestSettingsRoundTripAcrossRestart(t *testing.T) {
 		{Enabled: true, Type: 1, FcHz: 120, Q: 0.707, GainDB: 0},
 		{Enabled: true, Type: 3, FcHz: 2500, Q: 1.4, GainDB: 4.5},
 	}
+	// Local mode keeps ASR only when the shared ASR service health is OK.
+	app.mu.Lock()
+	app.localASR = LocalASRHealth{URL: app.localASRURL, Checked: true, OK: true}
+	app.mu.Unlock()
 	if err := app.SetConfig(view); err != nil {
 		t.Fatalf("SetConfig: %v", err)
 	}

@@ -3,6 +3,7 @@ import { Alert } from "../components/Alert";
 import { Icon } from "../components/Icon";
 import { Kv, KvGrid } from "../components/Kv";
 import { LedMirror } from "../components/LedMirror";
+import { Switch } from "../components/Switch";
 import {
   formatCount,
   formatPercent,
@@ -11,7 +12,7 @@ import {
   phaseTone,
 } from "../lib/format";
 import { deriveLeds } from "../lib/leds";
-import { isStreamActive, localAsrTone } from "../lib/mode";
+import { asrServiceBadge, isStreamActive, localAsrTone } from "../lib/mode";
 import { ACK_STATUS_TEXT, type RunMode, type StatusFlags, type UIState } from "../lib/types";
 import { useAudio } from "../state/AudioContext";
 
@@ -113,18 +114,29 @@ export function DiagnosticsPage() {
     setLocalASRURL,
     checkLocalASR,
     resetSettings,
+    startLocalASR,
+    stopLocalASR,
+    pickASRFolder,
+    saveASRSettings,
+    asrActionError,
+    dismissAsrActionError,
   } = useAudio();
   const [address, setAddress] = useState("");
   const [asrUrl, setAsrUrl] = useState("");
+  const [asrDirDraft, setAsrDirDraft] = useState("");
 
   const boardValue = state?.board ?? "";
   const asrValue = state?.localAsrUrl ?? "";
+  const asrDirValue = state?.asrService.asrDir ?? "";
   useEffect(() => {
     setAddress(boardValue);
   }, [boardValue]);
   useEffect(() => {
     setAsrUrl(asrValue);
   }, [asrValue]);
+  useEffect(() => {
+    setAsrDirDraft(asrDirValue);
+  }, [asrDirValue]);
 
   if (!state) return null;
 
@@ -138,8 +150,33 @@ export function DiagnosticsPage() {
   const healthTone = localAsrTone(health);
   const asrDirty = asrUrl.trim().replace(/\/+$/, "") !== state.localAsrUrl;
 
+  const svc = state.asrService;
+  const svcRunning = svc.state === "starting" || svc.state === "ready";
+  const svcBadge = asrServiceBadge(svc);
+  const svcBusy = busy === "asrServiceStart" || busy === "asrServiceStop";
+  const folderBusy = busy === "asrPick" || busy === "asrSave";
+  const asrDirDirty = asrDirDraft.trim() !== svc.asrDir;
+  const svcLog = (svc.logTail ?? []).slice(-8);
+  const healthBadgeTone = svc.state === "starting" ? "neutral" : healthTone;
+  const healthBadgeLabel =
+    svc.state === "starting" ? "等待服务" : !health.checked ? "未检查" : health.ok ? "可用" : "不可用";
+
   const submitAddress = () => {
     void setBoardAddress(address.trim());
+  };
+  const saveFolder = () => {
+    void saveASRSettings(asrDirDraft.trim());
+  };
+  const pickFolder = async () => {
+    const picked = await pickASRFolder();
+    if (!picked) return;
+    setAsrDirDraft(picked);
+    await saveASRSettings(picked);
+  };
+  const toggleService = (next: boolean) => {
+    if (svcBusy) return;
+    if (next) void startLocalASR();
+    else void stopLocalASR();
   };
 
   return (
@@ -215,13 +252,178 @@ export function DiagnosticsPage() {
             </p>
           </div>
           <div className="card-head-side">
-            <span className={`badge badge-${healthTone}`}>
-              <span className={`dot dot-${healthTone}`} />
-              {!health.checked ? "未检查" : health.ok ? "服务正常" : "不可用"}
+            <span className={`badge badge-${svcBadge.tone}`}>
+              <span className={`dot dot-${svcBadge.tone}${svc.state === "starting" ? " dot-pulse" : ""}`} />
+              {svcBadge.label}
             </span>
           </div>
         </div>
         <div className="card-body">
+          {asrActionError && (
+            <Alert tone="error" title="ASR 服务操作失败" onDismiss={dismissAsrActionError}>
+              {asrActionError}
+            </Alert>
+          )}
+
+          <div className="asr-service">
+            <div className="asr-service-head">
+              <div className="option-row grow">
+                <div className="option-text">
+                  <span className="option-label">{svcRunning ? "停止本机 ASR 服务" : "启动本机 ASR 服务"}</span>
+                  <span className="option-desc">
+                    {svcRunning ? (
+                      <>
+                        服务进程运行中（PID {svc.pid || "—"}）：关闭开关会结束整个进程树。本地模式调用{" "}
+                        <span className="mono">{svc.localUrl}</span>，板卡模式由板端调用{" "}
+                        <span className="mono">{svc.boardUrl}</span>。
+                      </>
+                    ) : (
+                      <>
+                        由客户端在所选文件夹中执行{" "}
+                        <span className="code-inline">
+                          uv run --project &lt;asr&gt; --frozen python server.py --host 0.0.0.0 --port {svc.port}
+                        </span>
+                        （项目声明 gpu extra 时追加 --extra gpu）；首次加载模型可能需要 10–20 秒，关闭窗口时会自动停止。
+                      </>
+                    )}
+                  </span>
+                </div>
+                <Switch
+                  checked={svcRunning}
+                  label={svcRunning ? "停止本机 ASR 服务" : "启动本机 ASR 服务"}
+                  disabled={(!svc.configured && !svcRunning) || svcBusy}
+                  onChange={toggleService}
+                />
+              </div>
+              <div className="asr-service-badges">
+                <span className={`badge badge-${svcBadge.tone}`}>
+                  <span className={`dot dot-${svcBadge.tone}${svc.state === "starting" ? " dot-pulse" : ""}`} />
+                  {svcBadge.label}
+                </span>
+                {svc.pid > 0 && <span className="mono text-2xs">PID {svc.pid}</span>}
+                <span className={`badge badge-${healthBadgeTone}`}>
+                  <span className={`dot dot-${healthBadgeTone}`} />
+                  健康：{healthBadgeLabel}
+                </span>
+              </div>
+            </div>
+            <div className={`asr-service-msg${svc.state === "error" ? " is-error" : ""}`} role="status">
+              {svc.message}
+            </div>
+            {svc.state === "error" && svc.configured && (
+              <div className="status-line">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void startLocalASR()}
+                  disabled={svcBusy}
+                >
+                  <Icon name="reset" size={13} />
+                  {busy === "asrServiceStart" ? "启动中…" : "重试启动"}
+                </button>
+                <span className="text-xs text-muted">排查后可直接重试；ASR 未就绪不影响 EQ、人声、降噪与播放。</span>
+              </div>
+            )}
+            {(svc.state === "error" || svc.state === "starting") && svcLog.length > 0 && (
+              <pre className="asr-log" aria-label="ASR 服务日志尾部">
+                {svcLog.join("\n")}
+              </pre>
+            )}
+          </div>
+
+          <hr className="card-divider" />
+
+          <div className="asr-service-section">
+            <span className="asr-section-title">ASR 项目文件夹</span>
+            <div className="diag-address">
+              <label className="field grow" htmlFor="asr-dir">
+                <span className="field-label">
+                  包含 pyproject.toml、uv.lock 与 server.py 的文件夹（仓库中的 asr/ 目录）
+                </span>
+                <input
+                  id="asr-dir"
+                  className="input input-mono"
+                  type="text"
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder="选择文件夹或粘贴路径…"
+                  value={asrDirDraft}
+                  disabled={svcRunning}
+                  onChange={(e) => setAsrDirDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && asrDirDirty && !svcRunning && !folderBusy) saveFolder();
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void pickFolder()}
+                disabled={svcRunning || folderBusy}
+                title={svcRunning ? "请先停止本机 ASR 服务再修改文件夹" : "打开文件夹选择器"}
+              >
+                <Icon name="folder" size={14} />
+                {busy === "asrPick" ? "选择中…" : "选择文件夹"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={saveFolder}
+                disabled={svcRunning || !asrDirDirty || folderBusy}
+                title={svcRunning ? "请先停止本机 ASR 服务再修改文件夹" : "校验并保存路径"}
+              >
+                {busy === "asrSave" ? "保存中…" : "保存路径"}
+              </button>
+            </div>
+            {svc.configured ? (
+              <div className="status-line">
+                <Icon name="check" size={14} />
+                <span>已保存：</span>
+                <span className="mono break-any">{svc.asrDir}</span>
+              </div>
+            ) : (
+              <div className="status-line">
+                <Icon name="info" size={14} />
+                <span>未配置有效的 ASR 项目文件夹；启动服务前必须先选择包含 pyproject.toml、uv.lock、server.py 的目录。</span>
+              </div>
+            )}
+            {!svc.configured && svc.suggestedDir && !svcRunning && (
+              <div className="asr-suggest">
+                <span>
+                  自动发现候选（仅建议，不会自动应用）：
+                  <span className="mono break-any">{svc.suggestedDir}</span>
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={folderBusy}
+                  onClick={() => {
+                    setAsrDirDraft(svc.suggestedDir);
+                    void saveASRSettings(svc.suggestedDir);
+                  }}
+                >
+                  使用此路径
+                </button>
+              </div>
+            )}
+            <div className="asr-endpoints">
+              <div className="asr-endpoint">
+                <span className="asr-endpoint-key">本地模式端点</span>
+                <span className="mono break-any">{svc.localUrl}</span>
+                <span className="asr-endpoint-note">客户端直接调用 /v1/transcribe</span>
+              </div>
+              <div className="asr-endpoint">
+                <span className="asr-endpoint-key">板卡模式端点</span>
+                <span className="mono break-any">{svc.boardUrl}</span>
+                <span className="asr-endpoint-note">
+                  板端 --asr-url 填此地址（需放行 TCP {svc.port} 入站；绑定 0.0.0.0:{svc.port}）
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <hr className="card-divider" />
+
           <div className="diag-address">
             <label className="field grow" htmlFor="local-asr-url">
               <span className="field-label">
@@ -276,7 +478,7 @@ export function DiagnosticsPage() {
           </div>
           <div className="diag-address-hint">
             当前地址：<span className="mono">{state.localAsrUrl}</span>。客户端每 5 秒自动探测一次 /health；
-            健康检查失败时，开启 ASR 的配置会被拒绝并在这里与“歌词字幕”页提示原因。
+            服务未就绪时不会阻止 EQ、人声、降噪与播放：开启 ASR 的配置会自动保持 ASR 关闭，其它设置照常应用。
           </div>
         </div>
       </section>

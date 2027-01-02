@@ -211,11 +211,18 @@ function PageContent({ page, onNavigate }: { page: PageId; onNavigate: (page: Pa
 }
 
 function AppShell() {
-  const { state, loadError, actionError, dismissActionError, dirty } = useAudio();
+  const { state, loadError, actionError, dismissActionError, dismissAsrActionError, dirty } = useAudio();
   const [page, setPage] = useState<PageId>(() => readLastPage());
   const [theme, setTheme] = useState<ThemePref>(() => readTheme());
   const contentRef = useRef<HTMLDivElement>(null);
   const sidebar = useSidebarWidth();
+  // Stale error banners (including ASR/health errors) never follow the user
+  // to another page.
+  useEffect(() => {
+    dismissActionError();
+    dismissAsrActionError();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page]);
 
   useEffect(() => {
     applyTheme(theme);

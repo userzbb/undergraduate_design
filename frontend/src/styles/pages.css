@@ -696,6 +696,127 @@
   color: var(--muted);
 }
 
+.asr-service {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.asr-service-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.asr-service-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.asr-service-msg {
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
+.asr-service-msg.is-error {
+  color: var(--red);
+}
+
+.asr-service-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.asr-section-title {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--fg-2);
+  letter-spacing: 0.01em;
+}
+
+.asr-suggest {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding: 8px 10px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--fg-2);
+}
+
+.asr-suggest .mono {
+  margin-left: 4px;
+  color: var(--fg);
+}
+
+.asr-log {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 132px;
+  overflow: auto;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1.55;
+  color: var(--fg-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.asr-endpoints {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: var(--space-2) var(--space-4);
+}
+
+.asr-endpoint {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.asr-endpoint-key {
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
+.asr-endpoint .mono {
+  font-size: var(--text-sm);
+  color: var(--fg);
+}
+
+.asr-endpoint-note {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.code-inline {
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line-2);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
 .asr-health-msg {
   min-width: 0;
   overflow-wrap: anywhere;

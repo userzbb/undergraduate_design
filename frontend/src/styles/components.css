@@ -623,6 +623,11 @@
   color: var(--amber);
 }
 
+.break-any {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .truncate {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -649,6 +654,12 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+
+/* The text column takes the remaining width so a trailing Switch stays on
+   the same line while still wrapping below on narrow layouts. */
+.option-row > .option-text {
+  flex: 1 1 260px;
 }
 
 .option-label {

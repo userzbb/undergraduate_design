@@ -1,5 +1,24 @@
 import { formatPhase } from "./format";
-import type { LocalASRHealth, UIState } from "./types";
+import type { ASRServiceState, LocalASRHealth, UIState } from "./types";
+
+export interface ServiceBadge {
+  tone: "neutral" | "accent" | "green" | "red";
+  label: string;
+}
+
+// Badge for the managed PC-local ASR service process state.
+export function asrServiceBadge(svc: ASRServiceState): ServiceBadge {
+  switch (svc.state) {
+    case "ready":
+      return { tone: "green", label: "可用" };
+    case "starting":
+      return { tone: "accent", label: "启动中" };
+    case "error":
+      return { tone: "red", label: "错误" };
+    default:
+      return { tone: "neutral", label: svc.configured ? "已停止" : "未配置" };
+  }
+}
 
 export function isStreamActive(state: UIState | null | undefined): boolean {
   if (!state) return false;

@@ -388,23 +388,98 @@ func TestASRErrorAndEmptyMapping(t *testing.T) {
 	}
 }
 
-func TestASRUnavailableRejectsConfig(t *testing.T) {
+func TestASRUnavailableDoesNotBlockVocalAndEQ(t *testing.T) {
+	requests := make(chan string, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.URL.Path
+		_, _ = w.Write([]byte(`{"status":0,"text":"late","language":"en"}`))
+	}))
+	defer srv.Close()
+
 	eng := newEngine(t, nil)
-	if err := eng.Start(sineBlocks(30, 440, 8000)); err != nil {
+	if err := eng.Start(sineBlocks(820, 440, 8000)); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	cfg := protocol.DefaultConfig()
 	cfg.ASREnabled = true
-	_, err := eng.ApplyConfig(cfg)
-	if err == nil || !strings.Contains(err.Error(), "ASR 服务不可用") {
-		t.Fatalf("ApplyConfig with unavailable ASR err = %v", err)
+	cfg.VocalEnabled = true
+	cfg.Stages = []protocol.Stage{
+		{Enabled: true, Type: protocol.StagePeakingEQ, FcHz: 1000, Q: 1, GainDB: 6},
+		{Enabled: true, Type: protocol.StageHighpass, FcHz: 80, Q: 0.707},
+	}
+	seq, err := eng.ApplyConfig(cfg)
+	if err != nil {
+		t.Fatalf("ApplyConfig with ASR down must still apply vocal/EQ: %v", err)
 	}
 	st := eng.Snapshot()
-	if !st.HaveAck || st.LastAck.OK || st.LastAck.Status != protocol.StatusASRUnavailable {
-		t.Fatalf("lastAck = %+v have=%v", st.LastAck, st.HaveAck)
+	if seq == 0 || !st.HaveAck || !st.LastAck.OK || st.LastAck.Status != protocol.StatusOK {
+		t.Fatalf("ack = %+v seq=%d have=%v", st.LastAck, seq, st.HaveAck)
+	}
+	if !st.StatusFlags.VocalActive || !st.StatusFlags.StreamActive {
+		t.Fatalf("flags = %+v, want vocal+stream active", st.StatusFlags)
 	}
 	if st.StatusFlags.ASRActive {
-		t.Fatal("asr active flag set without service")
+		t.Fatal("ASR active flag set without service")
+	}
+
+	// Even if the ASR service becomes ready while the forced-off config is
+	// running, this session keeps ASR off until the config is applied again.
+	ac, err := asr.NewClient(srv.URL, "auto", 2*time.Second)
+	if err != nil {
+		t.Fatalf("asr.NewClient: %v", err)
+	}
+	eng.SetASR(ac, true)
+	waitFor(t, "stream finished", func() bool {
+		return eng.Snapshot().Phase == client.PhaseFinished
+	})
+	select {
+	case path := <-requests:
+		t.Fatalf("unexpected ASR request %s after ASR was forced off", path)
+	default:
+	}
+
+	// A fresh session with a ready ASR service accepts ASR on re-apply.
+	if err := eng.Start(sineBlocks(820, 440, 8000)); err != nil {
+		t.Fatalf("second Start: %v", err)
+	}
+	if _, err := eng.ApplyConfig(cfg); err != nil {
+		t.Fatalf("ApplyConfig with ready ASR: %v", err)
+	}
+	if !eng.Snapshot().StatusFlags.ASRActive {
+		t.Fatal("ASR active flag not set after re-apply with ready service")
+	}
+	eng.Stop()
+}
+
+func TestDenoiseApplyWithASRUnavailable(t *testing.T) {
+	eng := newEngine(t, nil)
+	if err := eng.Start(sineBlocks(420, 300, 6000)); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if _, err := eng.LearnNoise(); err != nil {
+		t.Fatalf("LearnNoise: %v", err)
+	}
+	waitFor(t, "noise ready", func() bool {
+		st := eng.Snapshot()
+		return st.StatusFlags.NoiseReady && !st.StatusFlags.NoiseLearning
+	})
+	cfg := protocol.DefaultConfig()
+	cfg.ASREnabled = true
+	cfg.VocalEnabled = true
+	cfg.DenoiseEnabled = true
+	cfg.DenoiseStrength = 60
+	if _, err := eng.ApplyConfig(cfg); err != nil {
+		t.Fatalf("ApplyConfig denoise with ASR down: %v", err)
+	}
+	st := eng.Snapshot()
+	if !st.HaveAck || !st.LastAck.OK {
+		t.Fatalf("ack = %+v", st.LastAck)
+	}
+	if !st.StatusFlags.DenoiseActive || !st.StatusFlags.VocalActive {
+		t.Fatalf("flags = %+v, want denoise+vocal active", st.StatusFlags)
+	}
+	if st.StatusFlags.ASRActive {
+		t.Fatal("ASR active flag set without service")
 	}
 	eng.Stop()
 }

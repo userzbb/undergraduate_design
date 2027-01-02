@@ -117,6 +117,22 @@ export interface PlayerStats {
   paused: boolean;
 }
 
+export type ASRServicePhase = "stopped" | "starting" | "ready" | "error";
+
+// State of the PC-local ASR service process managed by the backend.
+export interface ASRServiceState {
+  state: ASRServicePhase;
+  message: string;
+  asrDir: string;
+  configured: boolean;
+  suggestedDir: string;
+  localUrl: string;
+  boardUrl: string;
+  port: number;
+  pid: number;
+  logTail: string[] | null;
+}
+
 export interface EngineState {
   target: string;
   bindAddr?: string;
@@ -170,6 +186,7 @@ export interface UIState extends EngineState {
   localAddr: string;
   localAsrUrl: string;
   localAsr: LocalASRHealth;
+  asrService: ASRServiceState;
   asrLanguage: string;
   source: SourceInfo;
   config: ConfigView;

@@ -354,10 +354,12 @@ func (e *Engine) ApplyConfig(cfg protocol.Config) (uint32, error) {
 		e.recordRejectedAckLocked(e.nextConfigSeq, protocol.StatusNoNoiseProfile, "噪声谱尚未学习")
 		return e.nextConfigSeq, errors.New("噪声谱尚未学习：请先播放并点击“学习噪声”")
 	}
+	// ASR is optional and must never block EQ, vocal extraction, denoise or
+	// playback: when the ASR service is not ready the rest of the config
+	// applies normally and ASR simply stays off until it is applied again
+	// with a ready service.
 	if cfg.ASREnabled && !e.asrReadyLocked() {
-		e.nextConfigSeq++
-		e.recordRejectedAckLocked(e.nextConfigSeq, protocol.StatusASRUnavailable, "ASR 服务不可用")
-		return e.nextConfigSeq, errors.New("ASR 服务不可用：本地模式下请检查本机 ASR 服务地址与运行状态")
+		cfg.ASREnabled = false
 	}
 	prev := e.cfg
 	e.cfg = cloneConfig(cfg)
