@@ -13,6 +13,114 @@ from .cuda_runtime import configure_cuda_runtime, registered_cuda_dll_dirs
 
 TARGET_RATE = 16000
 
+# Silero VAD parameters used to skip music/silence windows before decode.
+# threshold is lower than the 0.5 speech default so quiet sung vocals still
+# count as speech; short pauses split phrases without cutting syllables.
+WHISPER_VAD_PARAMETERS = {
+    "threshold": 0.4,
+    "min_speech_duration_ms": 100,
+    "min_silence_duration_ms": 500,
+    "speech_pad_ms": 200,
+}
+
+# Decode guards against Whisper repetition loops and silence hallucinations.
+# condition_on_previous_text stays off so one hallucinated window cannot seed
+# the next 10 s window; no_repeat_ngram_size=8 allows doubled 4-7 token lyric
+# phrases while blocking longer loops; the client collapses remaining repeats.
+# (hallucination_silence_threshold only takes effect with word_timestamps,
+# which is too costly for rolling 10 s windows.)
+WHISPER_DECODE_OPTIONS = {
+    "condition_on_previous_text": False,
+    "repetition_penalty": 1.05,
+    "no_repeat_ngram_size": 8,
+    "compression_ratio_threshold": 2.4,
+    "log_prob_threshold": -1.0,
+    "no_speech_threshold": 0.6,
+}
+
+# Result-layer guard thresholds applied per decoded segment.
+WHISPER_SEGMENT_NO_SPEECH_THRESHOLD = 0.6
+WHISPER_SEGMENT_LOG_PROB_THRESHOLD = -1.0
+WHISPER_SEGMENT_COMPRESSION_RATIO_THRESHOLD = 2.4
+WHISPER_SEGMENT_NO_SPEECH_LOG_PROB_FLOOR = -0.5
+
+# Subtitle-credit / boilerplate strings Whisper emits on music and silence.
+# Matched after removing whitespace and case, so spacing variants still hit.
+# Real lyrics never contain these, so a segment carrying one is dropped.
+_WHISPER_HALLUCINATION_MARKERS = (
+    "字幕志愿者",
+    "优优独播剧场",
+    "yoyotelevisionseriesexclusive",
+    "请不吝点赞",
+    "明镜与点点栏目",
+    "amara.org",
+)
+
+
+def normalize_for_marker(text: str) -> str:
+    """Lower-case text and drop all whitespace for marker matching."""
+    return "".join((text or "").casefold().split())
+
+
+def is_known_hallucination_text(text: str) -> bool:
+    """Report whether text carries a known Whisper subtitle-credit hallucination."""
+    norm = normalize_for_marker(text)
+    if not norm:
+        return False
+    return any(marker in norm for marker in _WHISPER_HALLUCINATION_MARKERS)
+
+
+def segment_should_keep(
+    text: str,
+    no_speech_prob: float | None = None,
+    avg_logprob: float | None = None,
+    compression_ratio: float | None = None,
+) -> bool:
+    """Conservative per-segment filter for decoded Whisper segments.
+
+    Drops empty text, known subtitle-credit hallucinations, very low
+    confidence segments, repetitive/over-compressed (looping) segments, and
+    segments that look like non-speech with low confidence. Missing metrics
+    (None) are treated as unknown rather than failing the segment.
+    """
+    t = (text or "").strip()
+    if not t:
+        return False
+    if is_known_hallucination_text(t):
+        return False
+    if avg_logprob is not None and avg_logprob < WHISPER_SEGMENT_LOG_PROB_THRESHOLD:
+        return False
+    if (
+        compression_ratio is not None
+        and compression_ratio > WHISPER_SEGMENT_COMPRESSION_RATIO_THRESHOLD
+    ):
+        return False
+    if (
+        no_speech_prob is not None
+        and no_speech_prob > WHISPER_SEGMENT_NO_SPEECH_THRESHOLD
+        and (
+            avg_logprob is None
+            or avg_logprob < WHISPER_SEGMENT_NO_SPEECH_LOG_PROB_FLOOR
+        )
+    ):
+        return False
+    return True
+
+
+def filter_segment_texts(segments) -> str:
+    """Join the text of segments that pass segment_should_keep."""
+    kept = []
+    for seg in segments:
+        text = getattr(seg, "text", "") or ""
+        if segment_should_keep(
+            text,
+            no_speech_prob=getattr(seg, "no_speech_prob", None),
+            avg_logprob=getattr(seg, "avg_logprob", None),
+            compression_ratio=getattr(seg, "compression_ratio", None),
+        ):
+            kept.append(text)
+    return "".join(kept).strip()
+
 
 class BackendError(RuntimeError):
     """Raised when the ASR engine fails to load or transcribe."""
@@ -200,10 +308,11 @@ class WhisperBackend:
                     x,
                     language=lang,
                     beam_size=self.beam_size,
-                    condition_on_previous_text=False,
-                    vad_filter=False,
+                    vad_filter=True,
+                    vad_parameters=dict(WHISPER_VAD_PARAMETERS),
+                    **WHISPER_DECODE_OPTIONS,
                 )
-                text = "".join(seg.text for seg in segments).strip()
+                text = filter_segment_texts(segments)
         except BackendError:
             raise
         except Exception as exc:

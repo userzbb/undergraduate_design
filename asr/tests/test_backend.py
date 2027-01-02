@@ -9,12 +9,17 @@ from asr import server
 from asr.app import create_app
 from asr.backend import (
     ASRBackend,
+    WHISPER_DECODE_OPTIONS,
+    WHISPER_VAD_PARAMETERS,
     BackendError,
     MockBackend,
     TranscriptionResult,
     WhisperBackend,
     create_backend,
+    filter_segment_texts,
+    is_known_hallucination_text,
     normalize_language,
+    segment_should_keep,
 )
 from asr.config import Settings
 
@@ -75,6 +80,75 @@ def test_whisper_backend_info_cuda_and_custom_compute():
     assert b_cuda.info()["compute_type"] == "float16"
     b_custom = WhisperBackend(model="small", device="cpu", compute_type="float32")
     assert b_custom.info()["compute_type"] == "float32"
+
+
+class _FakeSegment:
+    def __init__(self, text, no_speech_prob=0.05, avg_logprob=-0.2, compression_ratio=1.2):
+        self.text = text
+        self.no_speech_prob = no_speech_prob
+        self.avg_logprob = avg_logprob
+        self.compression_ratio = compression_ratio
+
+
+class _FakeInfo:
+    language = "zh"
+
+
+class _FakeModel:
+    def __init__(self, segments):
+        self._segments = segments
+        self.kwargs = None
+
+    def transcribe(self, audio, **kwargs):
+        self.kwargs = kwargs
+        return iter(self._segments), _FakeInfo()
+
+
+def test_whisper_transcribe_enables_vad_and_decode_guards():
+    model = _FakeModel(
+        [
+            _FakeSegment(" 歌词第一句"),
+            _FakeSegment("优优独播剧场——YoYo Television Series Exclusive", no_speech_prob=0.2, avg_logprob=-0.3),
+            _FakeSegment(" 歌词第二句"),
+        ]
+    )
+    backend = WhisperBackend(model="tiny", device="cpu", compute_type="int8")
+    backend._model = model
+    result = backend.transcribe(np.zeros(16000, dtype=np.float32), "auto")
+    assert result.text == "歌词第一句 歌词第二句"
+    assert result.language == "zh"
+    assert model.kwargs["vad_filter"] is True
+    assert model.kwargs["vad_parameters"] == WHISPER_VAD_PARAMETERS
+    assert model.kwargs["vad_parameters"]["threshold"] < 0.5
+    assert model.kwargs["condition_on_previous_text"] is False
+    assert model.kwargs["repetition_penalty"] > 1.0
+    assert model.kwargs["no_repeat_ngram_size"] >= 6
+    for key in ("compression_ratio_threshold", "log_prob_threshold", "no_speech_threshold"):
+        assert model.kwargs[key] == WHISPER_DECODE_OPTIONS[key]
+
+
+def test_segment_should_keep_filters_hallucinations_and_low_confidence():
+    assert segment_should_keep(
+        "正常歌词", no_speech_prob=0.1, avg_logprob=-0.3, compression_ratio=1.2
+    )
+    assert segment_should_keep("没有置信度字段的文本")
+    # Quiet singing with a moderate no-speech probability but good logprob stays.
+    assert segment_should_keep("轻声唱段", no_speech_prob=0.7, avg_logprob=-0.2)
+    assert not segment_should_keep("   ")
+    assert not segment_should_keep("纯伴奏", avg_logprob=-1.5)
+    assert not segment_should_keep("重复重复重复", compression_ratio=3.0)
+    assert not segment_should_keep("疑似静音", no_speech_prob=0.9, avg_logprob=-0.6)
+    assert not segment_should_keep("字幕志愿者 杨茜茜")
+    assert not segment_should_keep("请不吝点赞 订阅 转发 打赏支持明镜与点点栏目")
+    assert is_known_hallucination_text("优优独播剧场——YoYo Television Series Exclusive")
+    assert not is_known_hallucination_text("我就这一颗心")
+    assert filter_segment_texts(
+        [
+            _FakeSegment(" 好"),
+            _FakeSegment("优优独播剧场", no_speech_prob=0.9, avg_logprob=-0.8),
+            _FakeSegment(" 的"),
+        ]
+    ) == "好 的"
 
 
 def test_whisper_backend_auto_device_info():

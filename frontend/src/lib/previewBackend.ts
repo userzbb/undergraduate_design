@@ -18,7 +18,14 @@ import { ASR_MODEL_OPTIONS } from "./types";
 import { SPECTRUM_BINS } from "./format";
 import { cloneConfig } from "./config";
 import type { Backend } from "./bridge";
-import { capLiveTail, captionKey, mergeTranscript, pendingTranscript, splitSentences } from "./transcript";
+import {
+  capLiveTail,
+  captionKey,
+  captionsNearDuplicate,
+  mergeTranscript,
+  pendingTranscript,
+  splitSentences,
+} from "./transcript";
 
 const PREVIEW_LOCAL_ASR = "http://127.0.0.1:8765";
 const PREVIEW_SETTINGS_KEY = "audio-link:previewSettings";
@@ -444,7 +451,7 @@ export function createPreviewBackend(): Backend {
 
   const finalSentence = (text: string, lang: "zh" | "en", nowMs: number, startMs: number, endMs: number) => {
     const key = captionKey(text);
-    if (key === "" || recentFinalKeys.includes(key)) return;
+    if (key === "" || recentFinalKeys.some((prev) => captionsNearDuplicate(prev, key))) return;
     recentFinalKeys = [...recentFinalKeys, key].slice(-32);
     appendASRRecord({
       resultSeq: ++asrSeq,

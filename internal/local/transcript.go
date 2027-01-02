@@ -132,6 +132,145 @@ func suffixPrefixMatch(prev, next []transcriptUnit, k int) bool {
 	return true
 }
 
+const (
+	fuzzyMinOverlap      = 4   // fuzzy suffix/prefix matches need at least 4 tokens
+	fuzzyMaxIndel        = 2   // aligned prev/next overlap lengths may differ by up to 2 tokens
+	fuzzyMaxEdits        = 4   // hard cap on differences tolerated in one overlap
+	fuzzyMaxOverlap      = 128 // bound the alignment work for pathological inputs
+	minRepeatUnit        = 4   // loop collapse: repeated unit of at least 4 tokens
+	maxRepeatUnit        = 64  // loop collapse: cap on unit length to bound work
+	minNearDupTokens     = 4   // near-duplicate sentences below this length need exact match
+	maxNearDupEditRatio  = 5   // allow at most 1 edit per 5 tokens in near-duplicate check
+	maxNearDupEditCap    = 3   // cap on allowed edits in near-duplicate check
+	maxNearDupContainGap = 2   // allow up to 2 extra tokens around a contained sentence
+)
+
+// overlapEditsAllowed bounds the token edits a fuzzy overlap of overlapLen
+// tokens may contain: at most one quarter of the overlap, between 1 and 4.
+func overlapEditsAllowed(overlapLen int) int {
+	allow := overlapLen / 4
+	if allow < 1 {
+		allow = 1
+	}
+	if allow > fuzzyMaxEdits {
+		allow = fuzzyMaxEdits
+	}
+	return allow
+}
+
+// tokenEditDistance is the token-level Levenshtein distance between a and b,
+// returning limit+1 as soon as the length difference alone exceeds limit.
+func tokenEditDistance(a, b []transcriptUnit, limit int) int {
+	if diff := len(a) - len(b); diff > limit || diff < -limit {
+		return limit + 1
+	}
+	prev := make([]int, len(b)+1)
+	cur := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1].key == b[j-1].key {
+				cost = 0
+			}
+			v := min(prev[j]+1, min(cur[j-1]+1, prev[j-1]+cost))
+			cur[j] = v
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(b)]
+}
+
+// fuzzySuffixPrefixOverlap finds a prefix of next that approximately matches
+// a suffix of prev, tolerating a small number of substitutions or indels
+// (overlapping windows transcribed with 1-2 differing characters). Among all
+// valid overlaps it maximizes b - 2*edits, so an edit that merely swallows an
+// extra new token at the boundary never wins over the tighter overlap.
+func fuzzySuffixPrefixOverlap(prev, next []transcriptUnit) (nextConsumed, prevUsed, edits int, ok bool) {
+	maxB := min(len(prev), len(next), fuzzyMaxOverlap)
+	if maxB < fuzzyMinOverlap {
+		return 0, 0, 0, false
+	}
+	bestScore, bestB, bestA, bestEdits := 0, 0, 0, 0
+	for b := maxB; b >= fuzzyMinOverlap; b-- {
+		aMin := max(1, b-fuzzyMaxIndel)
+		aMax := min(len(prev), b+fuzzyMaxIndel)
+		for a := aMin; a <= aMax; a++ {
+			allowed := overlapEditsAllowed(max(a, b))
+			d := tokenEditDistance(prev[len(prev)-a:], next[:b], allowed)
+			if d > allowed {
+				continue
+			}
+			score := b - 2*d
+			if score > bestScore ||
+				(score == bestScore && (d < bestEdits || (d == bestEdits && b > bestB))) {
+				bestScore, bestB, bestA, bestEdits = score, b, a, d
+			}
+		}
+	}
+	if bestA == 0 {
+		return 0, 0, 0, false
+	}
+	return bestB, bestA, bestEdits, true
+}
+
+func unitsEqual(a, b []transcriptUnit) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].key != b[i].key {
+			return false
+		}
+	}
+	return true
+}
+
+// collapseRepeats removes adjacent repeated token sequences produced when
+// Whisper loops inside one window. Only clear loops are collapsed: a repeated
+// unit of at least minRepeatUnit tokens appearing two or more times in a row.
+// Short repeats ("哈哈", "no no", "非常非常") are left alone. The first copy
+// is kept verbatim and any trailing punctuation after the last copy survives.
+func collapseRepeats(text string) string {
+	units := tokenizeTranscript(text)
+	if len(units) < 2*minRepeatUnit {
+		return text
+	}
+	var b strings.Builder
+	cursor := 0
+	for i := 0; i < len(units); {
+		collapsed := false
+		maxUnit := min(maxRepeatUnit, (len(units)-i)/2)
+		for unitLen := minRepeatUnit; unitLen <= maxUnit; unitLen++ {
+			copies := 1
+			for i+(copies+1)*unitLen <= len(units) &&
+				unitsEqual(units[i:i+unitLen], units[i+copies*unitLen:i+(copies+1)*unitLen]) {
+				copies++
+			}
+			if copies < 2 {
+				continue
+			}
+			b.WriteString(text[cursor:units[i+unitLen-1].end])
+			end := i + copies*unitLen
+			cursor = units[end-1].end
+			i = end
+			collapsed = true
+			break
+		}
+		if !collapsed {
+			i++
+		}
+	}
+	if cursor == 0 {
+		return text
+	}
+	b.WriteString(text[cursor:])
+	return b.String()
+}
+
 // MergeTranscript merges the new window text into the accumulated transcript:
 // the longest suffix of prev that matches a prefix of next is removed from
 // next, so overlapping windows extend the text instead of repeating it.
@@ -143,6 +282,7 @@ func MergeTranscript(prev, next string) string {
 	if next == "" {
 		return prev
 	}
+	next = collapseRepeats(next)
 	prev = strings.TrimSpace(prev)
 	if prev == "" {
 		return next
@@ -160,11 +300,17 @@ func MergeTranscript(prev, next string) string {
 			break
 		}
 	}
+	prevUsed := k
+	if k < min(len(prevU), len(nextU), fuzzyMaxOverlap) {
+		if b, a, edits, ok := fuzzySuffixPrefixOverlap(prevU, nextU); ok && b > k && b-2*edits >= k {
+			k, prevUsed = b, a
+		}
+	}
 	if k == len(nextU) {
 		// Everything in next already appears at the end of prev.
 		return prev
 	}
-	if k == len(prevU) {
+	if prevUsed == len(prevU) {
 		// prev is fully contained at the start of next: next is the newer
 		// (possibly better punctuated) spelling of the same text plus more.
 		return next
@@ -312,6 +458,92 @@ func captionKey(text string) string {
 		b.WriteByte('\x00')
 	}
 	return b.String()
+}
+
+func splitCaptionKey(key string) []string {
+	if key == "" {
+		return nil
+	}
+	parts := strings.Split(key, "\x00")
+	if len(parts) > 0 && parts[len(parts)-1] == "" {
+		parts = parts[:len(parts)-1]
+	}
+	return parts
+}
+
+func containsTokenRun(long, short []string) bool {
+	if len(short) == 0 || len(short) > len(long) {
+		return false
+	}
+	for start := 0; start+len(short) <= len(long); start++ {
+		match := true
+		for i := range short {
+			if long[start+i] != short[i] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
+func keyEditDistance(a, b []string, limit int) int {
+	if diff := len(a) - len(b); diff > limit || diff < -limit {
+		return limit + 1
+	}
+	prev := make([]int, len(b)+1)
+	cur := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, min(cur[j-1]+1, prev[j-1]+cost))
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(b)]
+}
+
+// captionsNearDuplicate reports whether two caption keys are conservative
+// near-duplicates: one token list contains the other with at most two extra
+// tokens, or their token edit distance is small relative to their length.
+// Short captions require an exact match (handled by the caller or by key
+// equality).
+func captionsNearDuplicate(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ta, tb := splitCaptionKey(a), splitCaptionKey(b)
+	if len(ta) > len(tb) {
+		ta, tb = tb, ta
+	}
+	short, long := len(ta), len(tb)
+	if short < minNearDupTokens || long == 0 {
+		return false
+	}
+	if long-short <= maxNearDupContainGap && containsTokenRun(tb, ta) {
+		return true
+	}
+	allowed := short / maxNearDupEditRatio
+	if allowed < 1 {
+		allowed = 1
+	}
+	if allowed > maxNearDupEditCap {
+		allowed = maxNearDupEditCap
+	}
+	if long-short > allowed {
+		return false
+	}
+	return keyEditDistance(ta, tb, allowed) <= allowed
 }
 
 func runeCount(s string) int {
