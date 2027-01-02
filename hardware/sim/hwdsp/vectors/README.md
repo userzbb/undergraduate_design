@@ -2,9 +2,9 @@
 
 Deterministic fixed-point vectors for the AXI4-Stream + AXI DMA DSP
 accelerator. Expected outputs are **bit-exact** for the fixed-point reference
-model in `internal/hwdsp`; RTL must match frame-for-frame and spectrum-word-for-
+model in `tools/hwdspmodel`; RTL must match frame-for-frame and spectrum-word-for-
 spectrum-word (no tolerance is applied to the fixed path). The float64 model
-(`internal/hwdsp/floatref.go`) is only a fidelity reference: fixed-vs-float
+(`tools/hwdspmodel/floatref.go`) is only a fidelity reference: fixed-vs-float
 SNR is ≥ 70 dB on all paths (bypass 89.5, vocal 78.4, co-located 70.5, biquad
 chain 73.8, denoise 71.4 dB); S16 output differences are ≤ 5 LSB.
 
@@ -24,7 +24,7 @@ Design/fixed-point details: `docs/hw-dsp.md`.
 | `noise_learn_denoise.vec` | ~10 KB | 375-frame noise learn (completed at input 48000) then denoise strength 0.5; compact LCG input |
 | `stream_chunks.vec` | ~22.5 KB | vocal + 3-stage EQ fed with an irregular chunk pattern |
 
-Total ~163 KB. `internal/hwdsp/vectors_test.go` enforces the 200 KB budget and
+Total ~163 KB. `tools/hwdspmodel/vectors_test.go` enforces the 200 KB budget and
 fails if files deviate from the model.
 
 ## Format
@@ -61,7 +61,7 @@ Sections:
   low 16 bits of the `SPECTRUM` register words at `0x3000 + 4k` after the run
   (last completed snapshot).
 
-`input: lcg SEED AMP N` generator (identical in Go `hwdsp.LCGInput` and RTL
+`input: lcg SEED AMP N` generator (identical in Go `hwdspmodel.LCGInput` and RTL
 testbench):
 
 ```
@@ -87,6 +87,12 @@ for each frame: L then R:
   `output_start + output_frames` frames have been emitted on `m_axis`;
   compare each captured frame from index `output_start` with `[OUTPUT]`.
   Frame counter starts at the first emitted frame after reset.
+- DMA release schedule: `OutputFramesAvailable(N) = 128*max(0, floor(N/128)-3)`.
+  With 240-frame protocol chunks the first two chunks (480 frames) produce no
+  output (MM2S only); afterwards each 240-frame input chunk releases 128 or
+  256 output frames (7x256 + 1x128 per 8 chunks), so the driver's S2MM length
+  alternates 128/256 (see contract §6.3). This does not affect the vector
+  output itself.
 - For `spectrum.vec`: the model's `SPECTRUM_SEQ` reaches 1 on the 2400th
   output frame (input 2816 frames are needed for 2432 outputs); wait for
   `SPECTRUM_SEQ == 1` then read the 512 `SPECTRUM` words and compare with
@@ -122,13 +128,13 @@ sine generator.
 ```pwsh
 # verify: bit-exact model output vs committed vectors, semantic properties,
 # fixed-vs-float SNR, streaming/chunk equivalence
-go test ./internal/hwdsp
+go test ./tools/hwdspmodel
 
 # regenerate (only for an intended model/contract change; review git diff)
-go test ./internal/hwdsp -run TestVectors -update
+go test ./tools/hwdspmodel -run TestVectors -update
 ```
 
 The model uses only integer arithmetic and checked-in lookup tables
-(`internal/hwdsp/tables.go`), so vectors are reproducible across platforms.
+(`tools/hwdspmodel/tables.go`), so vectors are reproducible across platforms.
 `TestTablesMatchFormulas` verifies the tables against the formulas in
 `docs/hw-dsp.md`; RTL ROMs must use the same values.

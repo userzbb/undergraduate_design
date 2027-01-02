@@ -4,7 +4,7 @@
 **Owner**: `hw-dsp-spec` | **Consumers**: `hw-dsp-rtl`, `hw-dsp-sw`, `hw-dsp-client`, `hw-dsp-bd`
 
 Normative contract for the PL audio DSP accelerator. The reference model
-`internal/hwdsp` and the golden vectors `hardware/sim/hwdsp/vectors/*.vec` are
+`tools/hwdspmodel` and the golden vectors `hardware/sim/hwdsp/vectors/*.vec` are
 part of this contract: RTL must reproduce the vector outputs bit-exactly.
 Board facts: AX7Z020 non-B (AC7Z020, `xc7z020clg400-2`), FCLK0 100 MHz (§ax7z020).
 
@@ -152,7 +152,7 @@ write to CTRL the merged 32-bit value is applied).
 | 15:6 | reserved | 0 |
 | 31:16 | debug | RTL-defined debug state, 0 if unused; software ignores |
 
-## 5. Fixed-point formats (normative; matches `internal/hwdsp` bit-exactly)
+## 5. Fixed-point formats (normative; matches `tools/hwdspmodel` bit-exactly)
 
 `round(x, s) = (x + 2^(s-1)) >> s` (arithmetic shift; round-half-up toward
 +infinity); every stated saturation is applied after rounding.
@@ -205,7 +205,7 @@ write to CTRL the merged 32-bit value is applied).
 ### Vocal mask (UQ1.16)
 
 - Tables `vocalWeightQ16[257]`, `vocalFloorQ16[257]` are generated from the
-  formulas in §3 and checked into `internal/hwdsp/tables.go`:
+  formulas in §3 and checked into `tools/hwdspmodel/tables.go`:
   `vocalWeightQ16[k] = round(smoothstep((k*93.75-70)/110)*65536)`;
   `vocalFloorQ16[k] = round(0.70*band(k)*65536)`;
   `band = smoothstep((f-100)/100)` for `f<200`, 1 for `200<=f<=4000`,
@@ -360,6 +360,14 @@ appears 512 frames later in the input timeline at hop granularity (§2).
 - **Flush** (end of session / STOP): feed 512 zero frames after the last real
   input and read the remaining outputs; the last 512 output frames are the
   pipeline tail/zeros and are dropped. Then stop channels and soft reset.
+- **240-frame protocol chunk schedule** (as implemented by the
+  `hw-dsp-sw` driver): the first two 240-frame chunks (480 input frames)
+  release no outputs (`O(480)=0`) — issue MM2S only. From the third 240-frame
+  chunk on, each input chunk releases 128 or 256 output frames according to
+  `OutputFramesAvailable(N)`: over every 8 chunks, seven release 256 frames
+  and one releases 128 (average 240). The driver must program each S2MM
+  transfer with the exact available count (S2MM lengths alternate 256/128,
+  never a fixed 240) or repack into 128-aligned chunks.
 - If a non-128-aligned chunk (e.g. 240 protocol frames = 960 B) is used, the
   driver must track `O(N)` and split S2MM transfers accordingly; deriving
   aligned 128/256-frame chunks internally is simpler and recommended.
@@ -391,7 +399,7 @@ appears 512 frames later in the input timeline at hop granularity (§2).
   `STATUS.noise_ready`/`NOISE_LEARN_PROGRESS` -> STATUS `FlagNoiseReady` /
   `FlagNoiseLearning`; `noise_learn` cancel -> write `CTRL[5]=0`.
 - Biquad mapping: CONFIG `Stage[]` (type enum 0..5, fc_hz, q, gain_db) designed
-  with the same RBJ formulas and quantized with `hwdsp.DesignCoefs` (Q5.23);
+  with the same RBJ formulas and quantized with `hwdspmodel.DesignCoefs` (Q5.23);
   stages beyond `eq_stages` are identity. `denoise_strength` u8 0..100 maps to
   Q15 `alpha*32768` (note: protocol u8 percent and hardware Q15 alpha must be
   converted consistently; fixed model uses Q15).
@@ -424,10 +432,17 @@ contract references them, do not change bits:
 
 ## 8. Golden vectors and verification gates
 
-- Reference model: `internal/hwdsp` (stdlib only). API: `NewModel`, `WriteCtrl`,
+- Reference model: `tools/hwdspmodel` (stdlib only). API: `NewModel`, `WriteCtrl`,
   `SetDenoiseStrength`, `SetBiquadStages`, `ProcessFrames`, `ReadStatus`,
   `NoiseLearnProgress`, `SpectrumSeq`, `SpectrumBins`, `SoftReset`; float
   comparison: `FloatRef`, `CompareSNR`, `DesignCoefs`, `QuantizeCoefs`.
+- Package split: `tools/hwdspmodel` = this fixed-point reference model and
+  golden-vector generator (`Model`, `FloatRef`, `CompareSNR`, `DesignCoefs`);
+  `internal/hwdsp` = the Go hardware driver package owned by `hw-dsp-sw`
+  (register definitions, bus abstraction, `/dev/mem` + `/dev/audio_dma`
+  access). Both use the Q5.23 coefficient format and
+  `OutputFramesAvailable(N) = 128*max(0, floor(N/128)-3)`; do not place
+  reference-model files under `internal/hwdsp`.
 - Golden vectors: `hardware/sim/hwdsp/vectors/*.vec` (format and per-vector
   descriptions in `hardware/sim/hwdsp/vectors/README.md`):
   `silence`, `bypass`, `vocal_mix`, `vocal_colocated`, `biquad_chain`,
@@ -439,6 +454,9 @@ contract references them, do not change bits:
   `spectrum` vector. Pass criterion: zero frame mismatches, exact spectrum
   words, `STATUS` bits (`noise_ready`, progress 375 for the noise vector).
 - Software unit tests use a fake bus/DMA (no `/dev/mem`, no `/dev/audio_dma`).
+  The software driver package `internal/hwdsp` owns register/bus/DMA mapping;
+  the reference package `tools/hwdspmodel` owns the fixed-point model, float
+  comparison and vector generator.
 - Fixed-vs-float reference SNR (measured, see `docs/hw-dsp.md` §7): bypass
   89.5 dB, vocal 78.4 dB, vocal co-located 70.5 dB, biquad chain 73.8 dB,
   denoise after learn 71.4 dB.

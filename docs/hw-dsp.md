@@ -38,9 +38,9 @@ PS M_AXI_GP0 -> AXI4-Lite 0x40010000 -> audio_dsp_top registers + SPECTRUM
 The shift from draft v0.3 (AXI4-Lite PCM window) to AXI4-Stream + AXI DMA is
 the final data plane; there are no AXI-Lite PCM data registers.
 
-## 2. Fixed-point reference model (`internal/hwdsp`)
+## 2. Fixed-point reference model (`tools/hwdspmodel`)
 
-Package `github.com/userzbb/undergraduate_design/internal/hwdsp` (stdlib only,
+Package `github.com/userzbb/undergraduate_design/tools/hwdspmodel` (stdlib only,
 plus `internal/dsp` only in a test cross-check). It is the executable
 specification for RTL: every arithmetic operation below is emulated exactly.
 
@@ -197,7 +197,7 @@ n1 = x*B1 - A1*y + s2;   n2 = x*B2 - A2*y;   s1,s2 = n1,n2
 `x` enters as Q8.24 (`v << 3`), stage output `y` feeds the next stage.
 `biquad_enable=0` bypasses the whole chain and freezes its states.
 Reset coefficients are identity (`b0 = 1<<23`, rest 0), which reproduces the
-bypass path bit-exactly (tested). `hwdsp.DesignCoefs(kind, fc, q, gainDB)`
+bypass path bit-exactly (tested). `hwdspmodel.DesignCoefs(kind, fc, q, gainDB)`
 implements the same RBJ formulas as `internal/dsp.DesignBiquad` and quantizes
 to Q5.23 (cross-checked in `TestDesignCoefsMatchesCPUDSP`). The hardware
 supports the full protocol range: gain ±24 dB, fc 20..20000 Hz, Q 0.1..20,
@@ -252,11 +252,11 @@ clean reset).
 Example:
 
 ```go
-m := hwdsp.NewModel()
-m.SetBiquadStages(hwdsp.IdentityStages())
+m := hwdspmodel.NewModel()
+m.SetBiquadStages(hwdspmodel.IdentityStages())
 m.SetDenoiseStrength(16384) // 0.5
-m.WriteCtrl(hwdsp.CtrlEnable | hwdsp.CtrlVocal | hwdsp.CtrlDenoise | hwdsp.CtrlNoiseLearn)
-out := m.ProcessFrames(inFrames) // frames as []hwdsp.Frame{L,R int16}
+m.WriteCtrl(hwdspmodel.CtrlEnable | hwdspmodel.CtrlVocal | hwdspmodel.CtrlDenoise | hwdspmodel.CtrlNoiseLearn)
+out := m.ProcessFrames(inFrames) // frames as []hwdspmodel.Frame{L,R int16}
 ```
 
 ## 3. RTL design notes (`hw-dsp-rtl`)
@@ -319,7 +319,7 @@ spectrum FFT (1024):
 - **Twiddle/window ROMs**: `twRe/twIm` 1024 entries x 18 bits = 36.9 kbit (1
   BRAM36); Hann windows 512 + 1024 (store N/2+1 half-wave entries, mirror on
   read, or full tables 1536 x 15 bits = 23 kbit, 1 BRAM36). Values must be
-  copied from `internal/hwdsp/tables.go` (verified by `TestTablesMatchFormulas`).
+  copied from `tools/hwdspmodel/tables.go` (verified by `TestTablesMatchFormulas`).
 
 ### 3.3 Other arithmetic blocks
 
@@ -451,22 +451,31 @@ and set `CAPABILITIES[0]=1`. Do not implement partially.
 
 ## 4. Software integration (`hw-dsp-sw`)
 
-Contract §6 and §7 are normative. Implementation checklist:
+Contract §6 and §7 are normative. Package split: the Go hardware driver
+package lives in `internal/hwdsp` (`regs.go`, `bus.go`, `mapping.go`, mmap /
+`/dev/audio_dma` access, owned by `hw-dsp-sw`); the fixed-point reference model
+and vector generator in this task live in `tools/hwdspmodel` (no overlap;
+both agree on Q5.23 coefficients and `OutputFramesAvailable(N)`).
+Implementation checklist:
 
 1. `audio_dma` kernel module + recipe under `linux/image/meta-audio/`; coherent
    64 KB buffer, `mmap`, `ioctl` for physical base/size.
 2. `audio-noded` hardware backend: `mmap` `/dev/mem` for registers, detect
-   `ID`/`VERSION`, implement prime/steady/flush chunking in 128-frame
-   multiples (recommended 256-frame DMA chunks = 1024 B), poll DMA status with
-   bounded timeout, map CONFIG (vocal/denoise/biquad/stages/strength/noise
-   learn) to registers, poll `SPECTRUM_SEQ` at the existing spectrum packet
-   cadence, map `STATUS` bits to protocol flags (`FlagNoiseReady`,
+   `ID`/`VERSION`, implement prime/steady/flush chunking using
+   `OutputFramesAvailable(N) = 128*max(0, floor(N/128)-3)`, poll DMA status
+   with bounded timeout, map CONFIG (vocal/denoise/biquad/stages/strength/
+   noise learn) to registers, poll `SPECTRUM_SEQ` at the existing spectrum
+   packet cadence, map `STATUS` bits to protocol flags (`FlagNoiseReady`,
    `FlagNoiseLearning`, `FlagHWReady=1<<8`, `FlagHWActive=1<<9`) and fallback
-   to the existing CPU DSP on any failure.
+   to the existing CPU DSP on any failure. With the protocol's 240-frame
+   audio chunks: first two chunks (480 frames) have no output and are MM2S
+   only; afterwards each 240-frame chunk releases 128 or 256 output frames
+   per `OutputFramesAvailable(N)` (7x256 + 1x128 per 8 chunks), so S2MM
+   lengths alternate 128/256 as tracked by the driver.
 3. Flags `--dsp-hw auto|off`, `--hw-dsp-base`, `--hw-dma-base`, `--hw-dma-dev`.
 4. Unit tests against a fake register/DMA bus (no `/dev/mem`).
 5. Derive biquad coefficients with the same RBJ formulas quantized to Q5.23
-   (`hwdsp.DesignCoefs` or equivalent); `denoise_strength` u8 (0..100) ->
+   (`hwdspmodel.DesignCoefs` or equivalent); `denoise_strength` u8 (0..100) ->
    `round(v*32768/100)` (clamped 32768).
 
 `FlagHWAccel` semantics: CONFIG `flags` bit4 requests HW (`flagMask` becomes
@@ -506,11 +515,11 @@ output hop `c` (input hop `c+3`).
 
 ```pwsh
 # verify (bit-exact against committed vectors + all model tests)
-go test ./internal/hwdsp
+go test ./tools/hwdspmodel
 
 # regenerate all hardware/sim/hwdsp/vectors/*.vec (only after an intended,
 # contract-approved model change; review the diff and the vector notes)
-go test ./internal/hwdsp -run TestVectors -update
+go test ./tools/hwdspmodel -run TestVectors -update
 ```
 
 `TestVectors` fails if committed files deviate from the model output, differ
@@ -525,7 +534,7 @@ in `compare.go` is reusable by software tests.
 Run on the worktree (`go 1.26.4`):
 
 ```
-go test ./internal/hwdsp        -> ok (all tests pass)
+go test ./tools/hwdspmodel        -> ok (all tests pass)
 go test ./internal/... (scoped) -> existing packages unaffected (no existing files modified)
 ```
 
@@ -548,7 +557,7 @@ between CPU float and HW fixed are at or below -70 dBFS.
 Gates and what was **not** run here (static spec/model scope):
 
 - *Static check*: contract/register/format consistency with draft and with
-  `hw-dsp-bd`'s `audio_bd.tcl` addresses; `go test ./internal/hwdsp`; Go
+  `hw-dsp-bd`'s `audio_bd.tcl` addresses; `go test ./tools/hwdspmodel`; Go
   build of `internal/...`.
 - *Simulation*: **not run** (no Vivado/XSim or RTL in this task; RTL worker
   owns `hardware/sim/hwdsp/tb_audio_dsp.sv` against these vectors).
@@ -575,5 +584,6 @@ Gates and what was **not** run here (static spec/model scope):
   image afterwards.
 - **hw-dsp-sw**: `/dev/audio_dma` + `audio-noded` hardware backend with the
   chunking/prime/flush recipe (§4), flags and fallback; protocol bits are on
-  `main`.
+  `main`. Package ownership: `internal/hwdsp` (driver: regs/bus/mmap/
+  `/dev/audio_dma`); reference model: `tools/hwdspmodel` (this task).
 - **hw-dsp-client**: toggle + HW badge (board mode only), CONFIG `FlagHWAccel`.
