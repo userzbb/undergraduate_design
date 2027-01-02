@@ -70,11 +70,12 @@ jobs:
 
       - name: Build audio-link.exe
         shell: pwsh
+        working-directory: cmd/audio-link
         run: wails build -platform windows/amd64
 
       - name: Upload audio-link.exe
         uses: actions/upload-artifact@v4
         with:
           name: audio-link-windows
-          path: build/bin/audio-link.exe
+          path: cmd/audio-link/build/bin/audio-link.exe
           if-no-files-found: error

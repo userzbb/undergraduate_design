@@ -25,8 +25,8 @@
 
 ```text
 cmd/ audio-link | audio-noded | audio-e2e
-internal/ protocol | audio | dsp | kws | npu | stream | config
-frontend/                  Wails 前端（原生 HTML/CSS/JS + Canvas）
+internal/ protocol | audio | dsp | kws | npu | stream | config | local（本地模式 DSP 引擎）
+frontend/                  Wails 前端（React + Vite + TypeScript），构建输出到 cmd/audio-link/web
 models/kws/                model.json、weights.mem、bias.mem、test_vectors/
 ml/                        数据集/训练/量化/NPU 导出脚本
 hardware/rtl/npu|sim|bd    PL NPU 与 Vivado 重建
@@ -38,6 +38,13 @@ scripts/ .github/workflows/ docs/
 
 ```bash
 go test ./...
+```
+
+客户端构建（需要 Node.js 与 Wails CLI）：
+
+```bash
+cd frontend && npm install && npm run build   # 输出到 cmd/audio-link/web
+cd ../cmd/audio-link && wails build -platform windows/amd64
 ```
 
 板子/镜像/客户端完整步骤见 `specs/001-audio-studio/quickstart.md`。

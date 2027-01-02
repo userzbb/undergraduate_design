@@ -30,7 +30,12 @@ node_modules/
 frontend/node_modules/
 frontend/dist/
 frontend/wailsjs/
+frontend/package.json.md5
 build/bin/
+cmd/audio-link/build/
+cmd/audio-link/frontend/
+cmd/audio-link/web/*
+!cmd/audio-link/web/.gitkeep
 
 # ML data (large datasets not committed)
 ml/data/
