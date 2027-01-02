@@ -22,7 +22,7 @@ export function HwAccelBadge({
       className={`badge badge-${hw.tone}`}
       title={
         state.mode === "local"
-          ? "本地模式没有板端 Zynq PL：总开关在“硬件加速”页面"
+          ? "本地模式没有板端 PL：总开关在“硬件加速”页面"
           : `状态来自板端回报的硬件就绪/硬件加速标志与当前配置${algo ? `（加速模块：${algo}）` : ""}；总开关在“硬件加速”页面`
       }
     >

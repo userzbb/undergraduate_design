@@ -60,10 +60,10 @@ direct cable `http://192.168.7.1:8765`) in the board's `--asr-url`.
    vocal extraction, denoise, EQ/filter, spectrum and the streaming STFT in PL
    when enabled, and falls back to its CPU DSP as a whole when off, unavailable
    or failing. Status comes from STATUS `FlagHWReady` (bit8) /
-   `FlagHWActive` (bit9) and is shown with the hardware named: `Zynq PL 硬件加速中`,
-   `Zynq PL 就绪（硬件加速未启用）`, `已启用，等待板端 Zynq PL`,
-   `CPU 回退（Zynq PS 处理器处理）`, `未启用（Zynq PS CPU 处理）`,
-   `本地模式不适用（无板端 Zynq PL）`. The page also documents the hardware:
+  `FlagHWActive` (bit9) and is shown with the hardware named: `PL 硬件加速中`,
+  `PL 就绪（硬件加速未启用）`, `已启用，等待板端 PL`,
+  `CPU 回退（板端处理器处理）`, `未启用（CPU 处理）`,
+  `本地模式不适用（无板端 PL）`. The page also documents the hardware:
    Zynq-7020 PL DSP engine `audio_dsp_top`, AXI4-Stream + AXI DMA (MM2S/S2MM,
    base 0x40020000), AXI4-Lite control/status (`audio_dsp` base 0x40010000),
    PS7 `S_AXI_HP0` to DDR, FCLK0 100 MHz, existing `audio_ctrl` LED block at
