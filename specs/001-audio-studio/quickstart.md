@@ -64,7 +64,8 @@ direct cable `http://192.168.7.1:8765`) in the board's `--asr-url`.
   `PL 就绪（硬件加速未启用）`, `已启用，等待板端 PL`,
   `CPU 回退（板端处理器处理）`, `未启用（CPU 处理）`,
   `本地模式不适用（无板端 PL）`. The page also documents the hardware:
-   Zynq-7020 PL DSP engine `audio_dsp_top`, AXI4-Stream + AXI DMA (MM2S/S2MM,
+   Zynq-7020 PL DSP engine `audio_dsp_top` (Vitis HLS-generated IP integrated
+   in the Vivado BD), AXI4-Stream + AXI DMA (MM2S/S2MM,
    base 0x40020000), AXI4-Lite control/status (`audio_dsp` base 0x40010000),
    PS7 `S_AXI_HP0` to DDR, FCLK0 100 MHz, existing `audio_ctrl` LED block at
    0x40000000 unchanged; PL modules = STFT/ISTFT, vocal mask, denoise, 6-stage

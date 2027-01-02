@@ -176,7 +176,7 @@ export function HardwarePage({ onNavigate }: { onNavigate?: (page: PageId) => vo
               加速硬件与数据通路
             </h2>
             <p className="card-desc">
-              加速硬件 = 板端 Zynq-7020 PL（FPGA 可编程逻辑）DSP 引擎；PS（ARM CPU）只负责网络、控制、音频搬运与回退。
+              加速硬件 = 板端 Zynq-7020 PL（FPGA 可编程逻辑）DSP 引擎，由 Vitis HLS 生成 IP 实现并经 Vivado BD 集成；PS（ARM CPU）只负责网络、控制、音频搬运与回退。
             </p>
           </div>
         </div>
@@ -184,6 +184,7 @@ export function HardwarePage({ onNavigate }: { onNavigate?: (page: PageId) => vo
           <KvGrid>
             <Kv label="器件 / 加速硬件" value="Zynq-7020（xc7z020clg400-2）PL（FPGA 可编程逻辑）" wide />
             <Kv label="PL 引擎" value="audio_dsp_top DSP 引擎" />
+            <Kv label="实现方式" value="Vitis HLS 生成 IP（Vivado BD 集成）" />
             <Kv label="数据面" value="AXI4-Stream + AXI DMA（MM2S / S2MM）" />
             <Kv label="DMA 基址" value="0x40020000" />
             <Kv label="控制 / 状态" value="AXI4-Lite，audio_dsp 基址 0x40010000" />
@@ -201,7 +202,7 @@ export function HardwarePage({ onNavigate }: { onNavigate?: (page: PageId) => vo
               PL 端实现模块
             </h2>
             <p className="card-desc">
-              以下模块全部在 Zynq PL 的可编程逻辑中实现，统一受本页总开关控制；各功能页面只做只读状态展示。
+              以下模块全部由 Vitis HLS 生成 IP 实现，运行在 Zynq PL 的可编程逻辑中，统一受本页总开关控制；各功能页面只做只读状态展示。
             </p>
           </div>
           <div className="card-head-side">
@@ -234,7 +235,7 @@ export function HardwarePage({ onNavigate }: { onNavigate?: (page: PageId) => vo
               算法说明
             </h2>
             <p className="card-desc">
-              PL 端为定点硬件实现，与板端 CPU Go DSP 保持同一套算法语义。
+              PL 端由 Vitis HLS 生成 IP 做定点硬件实现，与板端 CPU Go DSP 保持同一套算法语义。
             </p>
           </div>
         </div>

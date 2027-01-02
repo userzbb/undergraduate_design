@@ -254,7 +254,8 @@ Board configuration (already in `audio-noded.service` and `config.json`):
   older firmware never sets them and the Windows client shows `CPU 回退`.
   The client toggle is **系统 → 硬件加速 → 启用板端硬件加速** (board mode
   only; local mode never sends the flag); the same page lists the hardware
-  (Zynq-7020 PL DSP engine, AXI4-Stream + AXI DMA at 0x40020000, AXI4-Lite
+  (Zynq-7020 PL DSP engine `audio_dsp_top` generated with Vitis HLS,
+  AXI4-Stream + AXI DMA at 0x40020000, AXI4-Lite
   `audio_dsp` at 0x40010000, PS7 `S_AXI_HP0`, FCLK0 100 MHz, unchanged
   `audio_ctrl` LEDs at 0x40000000), PL modules, algorithms and the
   non-accelerated parts (ASR/Whisper on the PC; PS ARM Cortex-A9 runs the Go
