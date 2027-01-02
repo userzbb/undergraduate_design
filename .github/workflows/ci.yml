@@ -41,6 +41,14 @@ jobs:
             echo "frontend/package.json not found; skipping frontend build"
           fi
 
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: ASR service tests
+        shell: bash
+        run: uv run --project asr --frozen pytest -q
+
   windows:
     name: Hosted Windows Wails build
     runs-on: windows-latest
