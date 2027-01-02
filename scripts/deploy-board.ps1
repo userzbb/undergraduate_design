@@ -58,7 +58,7 @@ if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files audio-noded
     sudo systemctl --no-pager --full status audio-noded.service | head -n 20
 else
     sudo pkill -f '/tmp/audio-noded' 2>/dev/null || true
-    sudo sh -c 'nohup /tmp/audio-noded --udp :9100 --devmem /dev/mem --npu-base 0x40000000 --config /etc/audio-noded/config.json --model /usr/share/audio-noded/models/kws >/tmp/audio-noded.log 2>&1 &'
+    sudo sh -c 'nohup /tmp/audio-noded --udp :9100 --devmem /dev/mem --pl-base 0x40000000 --config /etc/audio-noded/config.json --asr-url http://192.168.7.1:8765 --asr-language auto >/tmp/audio-noded.log 2>&1 &'
     echo 'Started /tmp/audio-noded in background; log: /tmp/audio-noded.log'
 fi
 '@

@@ -8,8 +8,8 @@ scripts/build-board.sh
 ```
 
 That script cross-compiles `./cmd/audio-noded` for `linux/arm` (GOARM=7,
-CGO disabled), writes `files/audio-noded`, and copies `models/kws/` into
-`files/models/kws/` when present. Both are ignored by `.gitignore` here.
+CGO disabled) and writes `files/audio-noded`, which is ignored by
+`.gitignore` here.
 
 The recipe fails with an explanatory message if `files/audio-noded` is
 missing when bitbake runs `do_install`.
@@ -24,13 +24,15 @@ the command line):
 |---|---|---|
 | `udp` | `":9100"` | `--udp` |
 | `devmem` | `"/dev/mem"` | `--devmem` |
-| `npu_base` | `"0x40000000"` | `--npu-base` |
-| `model` | `"/usr/share/audio-noded/models/kws"` | `--model` |
-| `software_kws` | `false` | `--software-kws` |
+| `pl_base` | `"0x40000000"` | `--pl-base` (PL `audio_ctrl` AXI4-Lite base for ID/VERSION/LEDS) |
+| `asr_url` | `"http://192.168.7.1:8765"` | `--asr-url` (PC local ASR service; runs on the PC, not the board) |
+| `asr_language` | `"auto"` | `--asr-language` (`auto`, `zh`, or `en`) |
 
 `/etc/audio-noded/config.json` is passed to the daemon via `--config`.
-If `cmd/audio-noded` defines a different JSON schema or key precedence,
-update this file and `audio-noded.service` together.
+The board image does **not** install Python or Whisper; ASR runs on the PC
+and `audio-noded` calls it over HTTP. If `cmd/audio-noded` defines a different
+JSON schema or key precedence, update this file and `audio-noded.service`
+together.
 
 ## SSH key
 
@@ -48,4 +50,3 @@ the image, or for a dev board update `/home/amd-edf/.ssh/authorized_keys`
 - `/etc/systemd/network/10-eth0-static.network`: root:root, `0644`
 - `/home/amd-edf/.ssh`: `amd-edf` (`AUDIO_SSH_UID`/`AUDIO_SSH_GID`, default `1000:1000`), `0700`
 - `/home/amd-edf/.ssh/authorized_keys`: `amd-edf`, `0600`
-- `/usr/share/audio-noded/models/kws/`: root:root, files `0644`

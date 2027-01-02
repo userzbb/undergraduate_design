@@ -10,8 +10,8 @@ and tool paths come from repository variables or `PATH`.
 | Workflow | Trigger | Runner | Tooling | Artifacts | When to run |
 |---|---|---|---|---|---|
 | `.github/workflows/ci.yml` | `push`, `pull_request` | `ubuntu-latest` + `windows-latest` (GitHub-hosted) | Go, Node/npm, Wails CLI | `audio-link-windows` (`build/bin/audio-link.exe`) | Every push/PR; always safe |
-| `.github/workflows/build-hardware.yml` | `workflow_dispatch` | Self-hosted Windows x64 | Vivado 2026.2, XSim, `sdtgen`, PowerShell 7, Go, Python | `audio-hardware-<run_number>` (`audio_routed.xsa`, `audio.xsa`, `audio_timing.rpt`, `audio_utilization.rpt`), `audio-sdt` (SDT directory) | Only RTL / BD / XDC / DTS / PHY / NPU contract / bitstream changes |
-| `.github/workflows/build-image.yml` | `workflow_dispatch` | Self-hosted Ubuntu x64 | Go, AMD EDF 2026.2 (BitBake), `gh` | `audio-edf-<run_number>` (`.wic.xz`, `BOOT.BIN`, `SHA256SUMS`) | Software, daemon, layer, systemd, network, or model changes |
+| `.github/workflows/build-hardware.yml` | `workflow_dispatch` | Self-hosted Windows x64 | Vivado 2026.2, XSim, `sdtgen`, PowerShell 7, Go, Python | `audio-hardware-<run_number>` (`audio_routed.xsa`, `audio.xsa`, `audio_timing.rpt`, `audio_utilization.rpt`), `audio-sdt` (SDT directory) | Only RTL (`audio_ctrl`) / BD / XDC / 4-LED / DTS / PHY / bitstream changes |
+| `.github/workflows/build-image.yml` | `workflow_dispatch` | Self-hosted Ubuntu x64 | Go, AMD EDF 2026.2 (BitBake), `gh` | `audio-edf-<run_number>` (`.wic.xz`, `BOOT.BIN`, `SHA256SUMS`) | Software, `audio-noded` ASR client/config, layer, systemd, network, or DTS/machine changes |
 
 ### Vivado vs BitBake decision table
 
@@ -19,11 +19,15 @@ and tool paths come from repository variables or `PATH`.
 |---|---|---|---|
 | Frontend, Go host, docs | Yes | No | Optional |
 | `cmd/audio-noded`, `internal/**`, `linux/image/meta-audio/**`, systemd/network scripts | Yes | No (reuse existing SDT) | Yes |
-| `hardware/rtl/**`, `hardware/bd/rebuild.tcl`, XDC, LED pin map, `models/kws/` shape/weights, `npu_params_pkg.sv` | Yes | Yes | Yes, with `hardware_run_id` from the hardware run |
+| `hardware/rtl/**` (`audio_ctrl`), `hardware/bd/rebuild.tcl`, XDC, 4-LED pin map | Yes | Yes | Yes, with `hardware_run_id` from the hardware run |
 | `audio-board.dtsi` / machine DTS / PHY changes | Yes | Yes if the XSA or SDT must change | Yes, after hardware run |
+| PC local ASR service (`asr/**`) / PC subtitle UI | Yes (Go/frontend checks; ASR runs on the operator PC) | No | No |
 
 Software-only changes need only EDF BitBake. Run Vivado only when the hardware
-handoff (XSA/bitstream/SDT) changes.
+handoff (XSA/bitstream/SDT) changes. The PL is the simple `audio_ctrl` AXI4-Lite
+LED/version block; there is no model or bitstream ROM step. The local
+ASR service (Chinese/English) runs on the PC at `192.168.7.1:8765`; it is not
+installed in the board image and is not built by these workflows.
 
 ### `ci.yml` details
 
@@ -51,12 +55,15 @@ Install and verify:
    `AUDIO_SDTGEN_BIN` to its full path. The workflow calls
    `sdtgen -xsa build/vivado/audio_routed.xsa -dir build/sdt`.
 4. PowerShell 7 (`pwsh.exe`) on `PATH`; the workflow runs
-   `pwsh -NoProfile -File scripts/sim-npu.ps1` as the XSim 3-vector gate.
+   `pwsh -NoProfile -File scripts/sim-pl.ps1` as the XSim `audio_ctrl`
+   LED/register gate.
 5. Git, `gh`, and network access to GitHub (for actions, artifact upload, and
    optional releases). Go and Python are installed by `setup-go`/`setup-python`.
 
 The hardware job requires the RTL/PC scripts owned by the other workers:
-`scripts/sim-npu.ps1` and `hardware/bd/rebuild.tcl`.
+`scripts/sim-pl.ps1` and `hardware/bd/rebuild.tcl` (rebuilds the `audio_ctrl`
+PL design, exports XSA and timing/utilization reports; `sdtgen` then produces
+the SDT).
 
 ### Image runner (Ubuntu x64)
 
@@ -119,8 +126,8 @@ run).
 
 The workflow steps are:
 
-- `scripts/build-board.sh` (cross-build `audio-noded`, stage binary and
-  `models/kws` into the layer).
+- `scripts/build-board.sh` (cross-build `audio-noded` and stage the binary
+  into the layer; no model files are staged).
 - Resolve SDT (`gh run download <hardware_run_id> -n audio-sdt -D build/sdt` or
   reuse existing).
 - Source `AUDIO_EDF_SOURCES`, `cd "$AUDIO_PROJECT"`, then
@@ -172,9 +179,10 @@ Then follow `docs/board-setup.md` for SD card flashing and first boot.
   a release explicitly if needed:
   `gh release upload <tag> out/windows/audio-link.exe --clobber`.
 - Release notes should list the artifact hashes from `SHA256SUMS`, the commit
-  SHA, and the known limitations (KWS is 10-word + unknown, vocal extraction is
-  stereo center masking, denoise is stationary spectral subtraction, audio is
-  UDP-only).
+  SHA, and the known limitations (ASR runs on the PC local service and needs
+  TCP 8765 from the board; vocal extraction is stereo center masking; denoise
+  is stationary spectral subtraction; audio is UDP-only; PL is the `audio_ctrl`
+  LED/version block).
 
 ## 7. Validation limits
 

@@ -7,7 +7,7 @@ param(
 # Offline/entry verification:
 #   - go test ./...                 (when go.mod exists)
 #   - frontend npm ci + npm run build (when frontend/package.json exists)
-#   - -RunSim   invokes scripts/sim-npu.ps1    (RTL worker; XSim gate)
+#   - -RunSim   invokes scripts/sim-pl.ps1     (RTL worker; XSim audio_ctrl LED/register gate)
 #   - -RunBoard invokes scripts/e2e-board.ps1  (PC worker; board acceptance)
 # -RunSim and -RunBoard require the corresponding scripts to exist; a missing
 # script is reported as FAIL, never silently skipped.
@@ -91,13 +91,13 @@ if (Test-Path (Join-Path $frontendDir 'package.json')) {
 
 $pwshPath = (Get-Process -Id $PID).Path
 
-# 3. Optional XSim gate (scripts/sim-npu.ps1)
+# 3. Optional XSim gate (scripts/sim-pl.ps1)
 if ($RunSim) {
-    $simScript = Join-Path $PSScriptRoot 'sim-npu.ps1'
+    $simScript = Join-Path $PSScriptRoot 'sim-pl.ps1'
     if (-not (Test-Path $simScript)) {
-        Record 'sim-npu' 'FAIL' "scripts/sim-npu.ps1 not found at $simScript"
+        Record 'sim-pl' 'FAIL' "scripts/sim-pl.ps1 not found at $simScript"
     } else {
-        [void](Invoke-Step 'sim-npu' { & $pwshPath -NoProfile -File $simScript })
+        [void](Invoke-Step 'sim-pl' { & $pwshPath -NoProfile -File $simScript })
     }
 }
 

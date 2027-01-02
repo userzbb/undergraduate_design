@@ -9,11 +9,16 @@ drivers, or image files are included.
   `LAYERSERIES_COMPAT` (`scarthgap styhead walnascar whinlatter`).
 - `recipes-apps/audio-noded/audio-noded_1.0.bb` — installs the prebuilt static
   `audio-noded` binary, systemd unit (enabled), `/etc/audio-noded/config.json`,
-  `/etc/systemd/network/10-eth0-static.network` (192.168.7.2/24),
-  `/home/amd-edf/.ssh/authorized_keys` (public key only), and optional KWS
-  model files to `/usr/share/audio-noded/models/kws/`.
+  `/etc/systemd/network/10-eth0-static.network` (192.168.7.2/24), and
+  `/home/amd-edf/.ssh/authorized_keys` (public key only).
 - `recipes-bsp/audio-dts/files/audio-board.dtsi` — GEM0 PHY address 3
   fragment and integration notes in `recipes-bsp/audio-dts/README.md`.
+
+Architecture B: speech recognition runs as a PC local ASR service (Chinese /
+English); the board daemon only calls `${asr_url}/v1/transcribe` over HTTP
+(service is not installed in this image). The PL is the minimal `audio_ctrl`
+AXI4-Lite block (ID/VERSION/LEDS for the 4 board LEDs at `0x40000000`).
+No model or firmware blobs are staged into this layer.
 
 ## Assumptions (verify on the EDF runner)
 
@@ -28,6 +33,8 @@ drivers, or image files are included.
   config was generated from the hardware workflow's SDT via `gen-machine-conf`.
 - `audio-noded` is built outside BitBake by `scripts/build-board.sh`; the
   recipe never compiles Go and fails clearly if the binary is missing.
+- The PC local ASR service (`asr/`) is started separately on the PC at
+  `http://192.168.7.1:8765` (TCP 8765); see `docs/board-setup.md`.
 
 ## Build sequence
 

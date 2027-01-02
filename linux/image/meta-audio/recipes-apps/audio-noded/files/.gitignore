@@ -1,6 +1,2 @@
 # Prebuilt binary staged by scripts/build-board.sh (never commit)
 /audio-noded
-
-# KWS model files copied from repo models/kws by scripts/build-board.sh
-/models/kws/*
-!/models/kws/README.md

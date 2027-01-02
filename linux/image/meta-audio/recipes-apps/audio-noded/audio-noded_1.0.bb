@@ -2,10 +2,10 @@ SUMMARY = "Zynq Audio Studio board daemon (prebuilt static Go binary)"
 DESCRIPTION = "Installs the prebuilt audio-noded daemon, its systemd unit, config, static eth0 network and SSH authorized_keys."
 LICENSE = "CLOSED"
 
-# Text assets are unpacked into ${WORKDIR}; the prebuilt binary and KWS model
-# are staged directly into this recipe's files/ directory by
-# scripts/build-board.sh and are intentionally not listed in SRC_URI so a
-# missing binary produces a clear task-time error below.
+# Text assets are unpacked into ${WORKDIR}; the prebuilt binary is staged
+# directly into this recipe's files/ directory by scripts/build-board.sh and
+# is intentionally not listed in SRC_URI so a missing binary produces a clear
+# task-time error below.
 SRC_URI = " \
     file://audio-noded.service \
     file://config.json \
@@ -25,9 +25,7 @@ AUDIO_SSH_GID ?= "1000"
 
 # Staged by scripts/build-board.sh:
 #   files/audio-noded       static linux/arm binary
-#   files/models/kws/       optional KWS model files copied from repo models/kws
 AUDIO_NODED_BIN ?= "${THISDIR}/files/audio-noded"
-AUDIO_MODELS_DIR ?= "${THISDIR}/files/models/kws"
 
 SYSTEMD_SERVICE:${PN} = "audio-noded.service"
 SYSTEMD_AUTO_ENABLE:${PN} = "enable"
@@ -47,7 +45,6 @@ FILES:${PN} += " \
     ${sysconfdir}/audio-noded/config.json \
     ${sysconfdir}/systemd/network/10-eth0-static.network \
     /home/${AUDIO_SSH_USER}/.ssh/authorized_keys \
-    ${datadir}/audio-noded/models/kws \
 "
 
 do_install() {
@@ -76,13 +73,4 @@ do_install() {
     install -d -m 0755 -o ${AUDIO_SSH_UID} -g ${AUDIO_SSH_GID} ${D}/home/${AUDIO_SSH_USER}
     install -d -m 0700 -o ${AUDIO_SSH_UID} -g ${AUDIO_SSH_GID} ${D}/home/${AUDIO_SSH_USER}/.ssh
     install -m 0600 -o ${AUDIO_SSH_UID} -g ${AUDIO_SSH_GID} ${WORKDIR}/authorized_keys ${D}/home/${AUDIO_SSH_USER}/.ssh/authorized_keys
-
-    # KWS model (optional; staged by scripts/build-board.sh from models/kws).
-    install -d -m 0755 ${D}${datadir}/audio-noded/models/kws
-    if [ -d "${AUDIO_MODELS_DIR}" ] && [ -f "${AUDIO_MODELS_DIR}/model.json" ]; then
-        cp -R "${AUDIO_MODELS_DIR}/." ${D}${datadir}/audio-noded/models/kws/
-        find ${D}${datadir}/audio-noded/models/kws -type f -exec chmod 0644 {} +
-    else
-        bbwarn "KWS model files not staged in ${AUDIO_MODELS_DIR}; the image will start without a model. Run scripts/build-board.sh after models/kws exists."
-    fi
 }

@@ -1,7 +1,7 @@
 {
   "udp": ":9100",
   "devmem": "/dev/mem",
-  "npu_base": "0x40000000",
-  "model": "/usr/share/audio-noded/models/kws",
-  "software_kws": false
+  "pl_base": "0x40000000",
+  "asr_url": "http://192.168.7.1:8765",
+  "asr_language": "auto"
 }

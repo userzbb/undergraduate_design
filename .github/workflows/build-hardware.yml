@@ -34,14 +34,14 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: XSim 3-vector gate
+      - name: XSim audio_ctrl LED/register gate
         shell: pwsh
         run: |
-          if (-not (Test-Path 'scripts/sim-npu.ps1')) {
-            Write-Error 'scripts/sim-npu.ps1 not found; the XSim gate script must exist before building hardware.'
+          if (-not (Test-Path 'scripts/sim-pl.ps1')) {
+            Write-Error 'scripts/sim-pl.ps1 not found; the XSim audio_ctrl gate script must exist before building hardware.'
             exit 1
           }
-          pwsh -NoProfile -File scripts/sim-npu.ps1
+          pwsh -NoProfile -File scripts/sim-pl.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Vivado rebuild (bitstream, XSA, reports)

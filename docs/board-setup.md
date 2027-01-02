@@ -8,7 +8,8 @@ and run `audio-noded` as a root systemd service.
 From the `build-image.yml` artifact `audio-edf-<run_number>`:
 
 - `<image>.wic.xz` — EDF root filesystem image (contains `audio-noded`,
-  `audio-noded.service`, static network config, SSH key, optional KWS model).
+  `audio-noded.service`, config, static network config, and SSH key; ASR runs
+  on the PC, not on the board).
 - `BOOT.BIN` — FSBL + bitstream + U-Boot + DTB (must be uppercase).
 - `SHA256SUMS` — hashes for the above.
 
@@ -142,13 +143,18 @@ was not merged, or the `phy-mode` does not match the RGMII wiring.
 
 ## 6. Board LEDs (4-LED status, active low)
 
-Four board LEDs are driven by PL Bank 35 from the `audio_npu` top-level
-`led_n[3:0]` outputs. **They are active low**: the FPGA pin outputs `0` to
-light an LED and `1` to turn it off. The AXI4-Lite `LEDS` register at
-`0x000C` (`0x4000_000C`) uses logical values (`1` = lit); the PL inverts them:
-`led_n[3:0] = ~LEDS[3:0]`. Reset value is `0` (all LEDs off), writes keep only
-the low 4 bits, reads return the last written value. `audio-noded` writes the
-LED bits independently of NPU inference state.
+Four board LEDs are driven by PL Bank 35 from the `audio_ctrl` top-level
+`led_n[3:0]` outputs. Under architecture B the PL only contains the small
+AXI4-Lite `audio_ctrl` controller at `0x40000000`
+(`0x4000_0000` ID = `0x41554449` "AUDI", `0x4000_0004` STATUS read 0,
+`0x4000_0008` VERSION = `0x0001_0000`, `0x4000_000C` LEDS).
+
+**The LEDs are active low**: the FPGA pin outputs `0` to light an LED and `1`
+to turn it off. The `LEDS` register at `0x000C` (`0x4000_000C`) uses logical
+values (`1` = lit); the PL inverts them: `led_n[3:0] = ~LEDS[3:0]`. Reset value
+is `0` (all LEDs off), writes keep only the low 4 bits, reads return the last
+written value, and writes take effect immediately. `audio-noded` writes the LED
+bits on every state change.
 
 | Logical bit | Silkscreen | FPGA ball | Bank | Lit level |
 |---|---|---|---|---|
@@ -171,35 +177,84 @@ set_property IOSTANDARD LVCMOS33 [get_ports {led_n[*]}]
 Status bit meanings (`bit3..bit0` = LED4..LED1):
 
 - **bit0 — stream**: `stream_active` (a session is currently receiving audio packets).
-- **bit1 — processing**: `has_enabled_eq_stage || vocal_enable || denoise_active` (`denoise_active` means denoise enabled and noise profile learned).
-- **bit2 — KWS**: `kws_enable && kws_ready` (`kws_ready` means PL NPU available or `--software-kws`).
-- **bit3 — attention/error**: `last_ack_error != 0`, or `denoise_enable && !noise_ready`, or `kws_enable && !kws_ready`; cleared by the next successful CONFIG ACK or successful noise-learn/state recovery.
+- **bit1 — processing**: `has_enabled_eq_stage || vocal_enable || denoise_active` (`denoise_active` means denoise enabled and the noise profile is learned).
+- **bit2 — ASR**: `asr_enable && asr_ready` (`asr_ready` means `--asr-url` is configured and there has been no recent unrecoverable ASR error; it shows ready even before the first request).
+- **bit3 — attention/error**: `last_config_error != 0`, or `denoise_enable && !noise_ready`, or `asr_enable && !asr_ready`, or the latest ASR request failed/timed out; cleared by the next successful CONFIG ACK, successful ASR result, or state recovery.
 
 All 16 combinations (`LED4 LED3 LED2 LED1`; `1` = LED lit, i.e. `led_n` pin low):
 
 | Bit pattern | State |
 |---|---|
-| `0000` | Idle/no stream, no processing, no KWS, no attention |
+| `0000` | Idle/no stream, no processing, no ASR, no attention |
 | `0001` | Stream active, bypass |
 | `0010` | No stream, processing configured (debug/transition) |
 | `0011` | Stream + processing (EQ/vocal/denoise) |
-| `0100` | No stream, KWS ready |
-| `0101` | Stream + KWS |
-| `0110` | No stream, processing + KWS |
-| `0111` | Stream + processing + KWS |
+| `0100` | No stream, ASR ready |
+| `0101` | Stream + ASR |
+| `0110` | No stream, processing + ASR |
+| `0111` | Stream + processing + ASR |
 | `1000` | Idle + attention |
 | `1001` | Stream bypass + attention |
 | `1010` | No stream + processing + attention |
 | `1011` | Stream + processing + attention |
-| `1100` | No stream + KWS + attention |
-| `1101` | Stream + KWS + attention |
-| `1110` | No stream + processing + KWS + attention |
-| `1111` | Stream + processing + KWS + attention |
+| `1100` | No stream + ASR + attention |
+| `1101` | Stream + ASR + attention |
+| `1110` | No stream + processing + ASR + attention |
+| `1111` | Stream + processing + ASR + attention |
 
 Remember the warning when probing with a multimeter or scope: a lit LED reads
 **low** (0 V) at the FPGA ball, not high.
 
-## 7. Services and runtime checks
+## 7. PC local ASR service (architecture B, Chinese / English)
+
+Speech recognition runs on the **PC**, not on the board. The board image does
+not install Python, Whisper, or any ASR model; `audio-noded` only calls the PC
+service over HTTP and forwards results to the PC client as UDP `ASR_RESULT`
+(type 11) for the rolling subtitle page.
+
+1. Set the PC Ethernet adapter to `192.168.7.1/24` (see section 4).
+2. Start the local ASR service from the repository's `asr/` directory (Python +
+   `faster-whisper` or compatible; follow `asr/README.md` and its `uv` setup).
+   It must listen on TCP **8765** on `192.168.7.1` (or `0.0.0.0`), not only on
+   `127.0.0.1`, so the board can reach it. The model is configurable on the PC
+   (default/recommended sizes are in `asr/README.md`; a GPU can use larger
+   models, CPU can use smaller ones).
+3. Allow inbound TCP 8765 through Windows Firewall for the direct link (run in
+   an elevated PowerShell; restrict to the link subnet):
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "Zynq Audio Studio local ASR (TCP 8765)" `
+     -Direction Inbound -Protocol TCP -LocalPort 8765 `
+     -RemoteAddress 192.168.7.0/24 -Action Allow -Profile Private,Public
+   ```
+
+4. Verify from the PC: `curl http://192.168.7.1:8765/health`; from the board:
+   `wget -qO- http://192.168.7.1:8765/health` (or `curl` if installed).
+
+Board configuration (already in `audio-noded.service` and `config.json`):
+
+- `--asr-url http://192.168.7.1:8765` (or `asr_url` in config.json); empty URL
+  means ASR is unavailable. Enabling ASR in CONFIG with an empty/unreachable
+  URL returns ACK status 6 (ASR service unavailable) or `ASR_RESULT` status 1
+  with the attention LED bit set; audio streaming/DSP keep running.
+- `--asr-language auto|zh|en` (or `asr_language`): `auto` auto-detects Chinese /
+  English; `zh` and `en` force the language. Subtitle results carry language
+  `zh`, `en`, or `unknown` and preserve UTF-8 text.
+- Every 1 s, the board POSTs the latest 3 s window (overlap 2/3) as S16LE to
+  `${asr-url}/v1/transcribe?start_ms=...&rate=48000&channels=<1|2>&language=...`
+  with a 10 s timeout.
+- **Optional vocal-fed ASR**: CONFIG `flags` bit3 (`ASR_VOCAL_SOURCE`, default
+  `0`) selects the ASR tap. Default `0` sends the raw input and is independent
+  of the vocal-extraction button. Set bit3 to `1` (recommended for songs) to
+  feed the ASR tap with vocal-extracted audio (and denoise when enabled) before
+  the biquad EQ; if vocal extraction is not enabled for playback, the board
+  still computes the vocal STFT for the ASR tap without changing playback
+  output.
+- Keep the PC ASR service running while subtitles/ASR are enabled; if it stops,
+  expect `ASR_RESULT` status 1 (error/timeout), LED attention bit 3, and
+  continued audio playback.
+
+## 8. Services and runtime checks
 
 `audio-noded.service` runs as root after `network-online.target` with
 `Restart=always` and `RestartSec=1`:
@@ -214,17 +269,19 @@ Expected configuration:
 
 - Binary: `/usr/bin/audio-noded` (static linux/arm).
 - Config: `/etc/audio-noded/config.json` — defaults `udp: ":9100"`,
-  `devmem: "/dev/mem"`, `npu_base: "0x40000000"`,
-  `model: "/usr/share/audio-noded/models/kws"`, `software_kws: false`.
-- Model: `/usr/share/audio-noded/models/kws/` (populated when
-  `scripts/build-board.sh` staged `models/kws` before BitBake; otherwise the
-  service logs that the model is absent and `kws_ready` stays false).
+  `devmem: "/dev/mem"`, `pl_base: "0x40000000"`,
+  `asr_url: "http://192.168.7.1:8765"`, `asr_language: "auto"`.
+- Unit `ExecStart`: `/usr/bin/audio-noded --udp :9100 --devmem /dev/mem
+  --pl-base 0x40000000 --config /etc/audio-noded/config.json
+  --asr-url http://192.168.7.1:8765 --asr-language auto`.
 - UDP: listening on port `9100` (`ss -lunp | grep 9100`).
-- Logs should show `pl_ready` truthfully (`VERSION == 0x0001_0000` at
-  `0x4000_0008`); if `/dev/mem` is inaccessible or NPU version mismatches,
-  KWS is disabled while other audio functions continue.
+- PL `audio_ctrl`: `pl_ready` requires ID == `0x41554449` at `0x4000_0000`
+  and VERSION == `0x0001_0000` at `0x4000_0008`; `LEDS` is at `0x4000_000C`.
+  If `/dev/mem` is inaccessible or ID/VERSION mismatches, `pl_ready=0` and the
+  4 LEDs are not controllable (logged truthfully); audio/DSP and ASR HTTP calls
+  still continue. ASR additionally requires the PC service from section 7.
 
-## 8. Development SCP deploy vs final image
+## 9. Development SCP deploy vs final image
 
 `scripts/deploy-board.ps1` is for **development only**:
 
@@ -242,7 +299,9 @@ runs `/tmp/audio-noded` in the background if no unit exists.
 - **SSH is not part of the real-time audio path.** Audio and control flow only
   over UDP `:9100` directly between the PC and board; SSH is used only for
   deployment and diagnostics.
-- SCP deployment does not validate the image layer (systemd unit, network,
-  SSH key, model staging, PHY DTS). Final acceptance requires flashing the
+-- SCP deployment does not validate the image layer (systemd unit, network,
+  SSH key, config, PHY DTS). Final acceptance requires flashing the
   `.wic.xz` + `BOOT.BIN` built by `build-image.yml` and confirming the service
   starts automatically with no manual steps.
+- The PC local ASR service is independent of SCP deployment; start it on the
+  PC and allow TCP 8765 as described in section 7.
