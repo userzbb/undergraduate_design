@@ -80,7 +80,7 @@ linux/
   driver/              DMAengine 平台驱动、UAPI 和 Makefile
   app/                 板端采集、触发窗口、UDP 与终态报告程序
   image/               EDF 设备树片段和 meta-zcap Yocto layer
-host/                  电脑端 UDP 接收、比较、事件校验和绘图
+host/                  电脑端 UDP 接收、实时浏览器上位机、比较、事件校验和绘图
 scripts/               离线/板端验收入口与 RTL 仿真入口
 tests/                 主机 Python 测试和 C 窗口测试
 specs/
@@ -170,6 +170,18 @@ MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
 - **轻量托管 CI**：push/PR 自动运行 `tests/test_host.py`、`tests/test_window.c`、`tests/test_terminal.c` 编译检查（不产出镜像）。
 - **固定版本烧录产物**：直接下载 [Latest Release](https://github.com/userzbb/undergraduate_design/releases/latest) 的 `.wic.xz` 与 `BOOT.BIN`（旧 Release 仍是 `boot.bin`）。
 - 下载到本地到 `build/release/`：`gh run download <RUN_ID> -D build/release`（会生成 `zcap-edf-<n>/` 子目录）。runner 注册、路径和触发说明见 [docs/ci.md](docs/ci.md)。
+
+### 实时上位机界面（浏览器）
+
+`host/dashboard/` 是基于 Bun 的实时上位机：监听板端 UDP 流，浏览器显示实时波形（1,024–65,536 样本窗口，大窗口自动 min/max 包络）、帧/样本速率、唯一/缺失/重复/乱序/非法帧、ramp 值校验、触发 flag 计数和最近数据帧表。无第三方依赖。
+
+```bash
+bun run host/dashboard/server.ts --udp-port 5000 --http-port 8080
+# 浏览器打开 http://localhost:8080
+# 板端（sudo）：zcap run --mode ramp --duration 8 --dest 192.168.7.1:5000 --out /tmp/zcap
+```
+
+空闲 1.5 s 后收到新 session 会自动重置统计；实时吞吐实测 3,908 帧/s、1.00 MS/s、缺失 0、ramp 错误 0。
 
 ### 6. 上板验收（有板时）
 

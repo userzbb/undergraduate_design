@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZCAP 实时上位机</title>
+<style>
+  :root {
+    --bg: #0b1117; --panel: #111a22; --line: #1f2c38; --ink: #e6edf3; --muted: #8fa3b5;
+    --ok: #34d399; --warn: #fbbf24; --bad: #f87171; --accent: #38bdf8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 18px 40px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
+  h1 { font-size: 20px; margin: 0; }
+  .pill { padding: 3px 10px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); color: var(--muted); }
+  .pill.live { color: #052e1c; background: var(--ok); border-color: var(--ok); font-weight: 700; }
+  .pill.idle { color: var(--warn); border-color: var(--warn); }
+  .pill.off { color: var(--bad); border-color: var(--bad); }
+  .spacer { flex: 1; }
+  .controls { display: flex; gap: 8px; align-items: center; }
+  button, select { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; }
+  button:hover { border-color: var(--accent); cursor: pointer; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 10px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .card .k { font-size: 11px; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
+  .card .v { font-size: 19px; font-weight: 650; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .card .v.good { color: var(--ok); }
+  .card .v.bad { color: var(--bad); }
+  .card .v.warn { color: var(--warn); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin-top: 14px; }
+  .panel-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .panel-head h2 { font-size: 14px; margin: 0; font-weight: 600; }
+  .panel-head .meta { color: var(--muted); font-size: 12px; }
+  #wave { display: block; width: 100%; height: 340px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 14px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  tr:last-child td { border-bottom: 0; }
+  .ok { color: var(--ok); } .err { color: var(--bad); }
+  .mono { font-family: ui-monospace, Consolas, monospace; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 10px; }
+  code { background: #16222d; padding: 1px 5px; border-radius: 4px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>ZCAP 实时上位机</h1>
+    <span id="status" class="pill off">连接中…</span>
+    <span class="pill">session <span id="session" class="mono">—</span></span>
+    <span class="spacer"></span>
+    <div class="controls">
+      <label>窗口
+        <select id="window">
+          <option value="1024">1,024 样本</option>
+          <option value="4096" selected>4,096 样本</option>
+          <option value="16384">16,384 样本</option>
+          <option value="65536">65,536 样本</option>
+        </select>
+      </label>
+      <button id="pause">暂停画面</button>
+    </div>
+  </header>
+
+  <div class="cards">
+    <div class="card"><div class="k">帧速率</div><div class="v" id="fps">0</div></div>
+    <div class="card"><div class="k">样本速率</div><div class="v" id="sps">0</div></div>
+    <div class="card"><div class="k">唯一帧</div><div class="v" id="frames">0</div></div>
+    <div class="card"><div class="k">缺失帧</div><div class="v good" id="missing">0</div></div>
+    <div class="card"><div class="k">重复帧</div><div class="v good" id="repeated">0</div></div>
+    <div class="card"><div class="k">乱序帧</div><div class="v good" id="reordered">0</div></div>
+    <div class="card"><div class="k">Ramp 值错误</div><div class="v good" id="ramp">0</div></div>
+    <div class="card"><div class="k">非法/外来帧</div><div class="v good" id="invalid">0</div></div>
+    <div class="card"><div class="k">触发样本 (flag)</div><div class="v" id="events">0</div></div>
+  </div>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>实时波形</h2>
+      <span class="meta" id="wavemeta">等待数据</span>
+    </div>
+    <canvas id="wave"></canvas>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>最近数据帧</h2><span class="meta">按接收顺序，新的在上</span></div>
+    <table>
+      <thead><tr><th>序号</th><th>首样本索引</th><th>值域</th><th>触发数</th><th>ramp 校验</th></tr></thead>
+      <tbody id="frameRows"><tr><td colspan="5" style="color:var(--muted)">等待数据…</td></tr></tbody>
+    </table>
+  </section>
+
+  <p class="hint">板端发送：<code>zcap run --mode ramp --samples 1048576 --dest 192.168.7.1:5000 --out /tmp/zcap</code>（板子把 UDP 打到本页服务器的 5000 端口）。</p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => Number(n).toLocaleString("en-US");
+let paused = false;
+let windowSize = 4096;
+let socket = null;
+
+$("window").addEventListener("change", (e) => {
+  windowSize = Number(e.target.value);
+  if (socket && socket.readyState === 1) socket.send(JSON.stringify({ window: windowSize }));
+});
+$("pause").addEventListener("click", () => {
+  paused = !paused;
+  $("pause").textContent = paused ? "继续画面" : "暂停画面";
+});
+
+function connect() {
+  socket = new WebSocket(`ws://${location.host}/ws`);
+  socket.onopen = () => {
+    socket.send(JSON.stringify({ window: windowSize }));
+    $("status").textContent = "已连接";
+    $("status").className = "pill idle";
+  };
+  socket.onclose = () => {
+    $("status").textContent = "断开，重连中…";
+    $("status").className = "pill off";
+    setTimeout(connect, 1000);
+  };
+  socket.onerror = () => socket.close();
+  socket.onmessage = (event) => {
+    const data = JSON.parse(event.data);
+    if (data.type !== "tick") return;
+    updateStatus(data.stats);
+    if (!paused) {
+      renderStats(data.stats);
+      renderWave(data.wave);
+      renderFrames(data.stats.recentFrames);
+    }
+  };
+}
+
+function updateStatus(s) {
+  $("status").textContent = s.live ? "实时接收" : "空闲（等板端）";
+  $("status").className = "pill " + (s.live ? "live" : "idle");
+  $("session").textContent = s.session ?? "—";
+}
+
+function setCard(id, value, cls) {
+  const el = $(id);
+  el.textContent = value;
+  el.className = "v " + (cls || "");
+}
+
+function renderStats(s) {
+  setCard("fps", fmt(s.framesPerSecond));
+  setCard("sps", (s.samplesPerSecond / 1e6).toFixed(2) + " MS/s");
+  setCard("frames", fmt(s.frames));
+  setCard("missing", fmt(s.missing), s.missing ? "bad" : "good");
+  setCard("repeated", fmt(s.repeated), s.repeated ? "bad" : "good");
+  setCard("reordered", fmt(s.reordered), s.reordered ? "warn" : "good");
+  setCard("ramp", fmt(s.rampErrors), s.rampErrors ? "bad" : "good");
+  setCard("invalid", `${fmt(s.invalid)} / ${fmt(s.foreign)}`, (s.invalid + s.foreign) ? "bad" : "good");
+  setCard("events", fmt(s.events));
+}
+
+const canvas = $("wave");
+const ctx = canvas.getContext("2d");
+
+function renderWave(wave) {
+  const dpr = window.devicePixelRatio || 1;
+  const cssWidth = canvas.clientWidth;
+  const cssHeight = canvas.clientHeight;
+  if (canvas.width !== Math.round(cssWidth * dpr) || canvas.height !== Math.round(cssHeight * dpr)) {
+    canvas.width = Math.round(cssWidth * dpr);
+    canvas.height = Math.round(cssHeight * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const w = cssWidth;
+  const h = cssHeight;
+  ctx.clearRect(0, 0, w, h);
+
+  // grid
+  ctx.strokeStyle = "#1a2733";
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    const y = (h * i) / 4;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    const x = (w * i) / 4;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+  }
+
+  $("wavemeta").textContent = wave.count === 0
+    ? "等待数据"
+    : `${fmt(wave.count)} 样本 · ${wave.mode === "raw" ? "原始点" : "min/max 包络"} · 最新在右`;
+
+  if (wave.count === 0) {
+    ctx.fillStyle = "#8fa3b5";
+    ctx.font = "14px -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("等待板端 UDP 数据…", w / 2, h / 2);
+    return;
+  }
+
+  let min = 32767, max = -32768;
+  if (wave.mode === "raw") {
+    for (const v of wave.values) { if (v < min) min = v; if (v > max) max = v; }
+  } else {
+    for (const v of wave.buckets) { if (v < min) min = v; if (v > max) max = v; }
+  }
+  if (min === max) { min -= 1; max += 1; }
+  const pad = (max - min) * 0.06;
+  min -= pad; max += pad;
+  const padX = 46;
+  const padY = 12;
+  const yOf = (v) => padY + (h - padY * 2) * (1 - (v - min) / (max - min));
+  const plotW = w - padX;
+  const xOf = (i) => padX + (plotW * i) / Math.max(1, wave.count - 1);
+
+  // y labels
+  ctx.fillStyle = "#8fa3b5";
+  ctx.font = "11px ui-monospace, Consolas, monospace";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  ctx.fillText(String(Math.round(max)), padX - 6, padY + 4);
+  ctx.fillText(String(Math.round(min)), padX - 6, h - padY - 4);
+  ctx.fillText("0", padX - 6, yOf(0));
+
+  if (wave.mode === "raw") {
+    ctx.strokeStyle = "#34d399";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let i = 0; i < wave.values.length; i++) {
+      const x = xOf(i);
+      const y = yOf(wave.values[i]);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    if (wave.events && wave.events.length) {
+      ctx.strokeStyle = "#f87171";
+      ctx.setLineDash([4, 4]);
+      for (const pos of wave.events) {
+        const x = xOf(pos);
+        ctx.beginPath(); ctx.moveTo(x, padY); ctx.lineTo(x, h - padY); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
+  } else {
+    const buckets = wave.buckets;
+    const count = buckets.length / 2;
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let b = 0; b < count; b++) {
+      const x = padX + (plotW * b) / Math.max(1, count - 1);
+      ctx.moveTo(x, yOf(buckets[b * 2]));
+      ctx.lineTo(x, yOf(buckets[b * 2 + 1]));
+    }
+    ctx.stroke();
+  }
+}
+
+function renderFrames(frames) {
+  const body = $("frameRows");
+  if (!frames || !frames.length) {
+    body.innerHTML = '<tr><td colspan="5" style="color:var(--muted)">等待数据…</td></tr>';
+    return;
+  }
+  body.innerHTML = frames.map((f) =>
+    `<tr><td class="mono">${fmt(f.seq)}</td><td class="mono">${fmt(f.first)}</td>` +
+    `<td class="mono">${fmt(f.min)} … ${fmt(f.max)}</td><td>${fmt(f.events)}</td>` +
+    `<td class="${f.rampOk ? "ok" : "err"}">${f.rampOk ? "PASS" : "FAIL"}</td></tr>`
+  ).join("");
+}
+
+connect();
+</script>
+</body>
+</html>
