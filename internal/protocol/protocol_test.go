@@ -40,7 +40,7 @@ func TestPacketLengthsAndMax(t *testing.T) {
 		TypeAck:           AckSize,
 		TypeStatus:        StatusSize,
 		TypeSpectrum:      SpectrumSize,
-		TypeKWSResult:     KWSSize,
+		TypeASRResult:     ASRPayloadSize,
 		TypeControl:       ControlSize,
 		TypePing:          PingSize,
 		TypePong:          PongSize,
@@ -92,7 +92,8 @@ func TestConfigRoundTripAndPresets(t *testing.T) {
 			Version:         ConfigVersion,
 			VocalEnabled:    true,
 			DenoiseEnabled:  true,
-			KWSEnabled:      true,
+			ASREnabled:      true,
+			ASRVocalSource:  true,
 			DenoiseStrength: 80,
 			NoiseLearn:      true,
 			Stages:          p.Stages,
@@ -109,7 +110,8 @@ func TestConfigRoundTripAndPresets(t *testing.T) {
 			t.Fatalf("preset %s DecodeConfig: %v", p.ID, err)
 		}
 		if got.VocalEnabled != cfg.VocalEnabled || got.DenoiseEnabled != cfg.DenoiseEnabled ||
-			got.KWSEnabled != cfg.KWSEnabled || got.DenoiseStrength != cfg.DenoiseStrength ||
+			got.ASREnabled != cfg.ASREnabled || got.ASRVocalSource != cfg.ASRVocalSource ||
+			got.DenoiseStrength != cfg.DenoiseStrength ||
 			got.NoiseLearn != cfg.NoiseLearn || len(got.Stages) != len(cfg.Stages) {
 			t.Fatalf("preset %s roundtrip mismatch: %+v vs %+v", p.ID, got, cfg)
 		}
@@ -278,7 +280,7 @@ func TestStatusRoundTripAndFlags(t *testing.T) {
 		ProcessingUsAvg: 16,
 		ProcessingUsMax: 17,
 		ClippedSamples:  18,
-		Flags:           FlagPLReady | FlagNoiseReady | FlagKWSReady | FlagStreamActive,
+		Flags:           FlagPLReady | FlagNoiseReady | FlagASRReady | FlagStreamActive,
 		ConfigSeq:       19,
 		ModelVersion:    20,
 	}
@@ -289,7 +291,7 @@ func TestStatusRoundTripAndFlags(t *testing.T) {
 	if got != s {
 		t.Fatalf("status roundtrip mismatch:\n got %+v\nwant %+v", got, s)
 	}
-	if !got.HasFlag(FlagPLReady) || got.HasFlag(FlagKWSActive) {
+	if !got.HasFlag(FlagPLReady) || got.HasFlag(FlagASRActive) {
 		t.Fatal("flag helpers wrong")
 	}
 	if _, err := DecodeStatus(make([]byte, 63)); err == nil {
@@ -333,45 +335,60 @@ func TestSpectrumRoundTrip(t *testing.T) {
 	}
 }
 
-func TestKWSRoundTripAndLabels(t *testing.T) {
-	if len(KWSLabels) != KWSClasses || KWSLabels[0] != "yes" || KWSLabels[10] != "unknown" {
-		t.Fatalf("labels = %v", KWSLabels)
+func TestASRRoundTrip(t *testing.T) {
+	text := "你好世界 hello"
+	r := ASRResult{
+		ResultSeq:     7,
+		WindowStartMs: 1000,
+		WindowEndMs:   4000,
+		TextLen:       uint16(len([]byte(text))),
+		Status:        ASRStatusOK,
+		Flags:         ASRFlagFinal,
+		Language:      [8]byte{'z', 'h'},
+		Text:          text,
 	}
-	r := KWSResult{
-		SampleIndex:   999,
-		Label:         8,
-		Confidence:    87,
-		VAD:           true,
-		Probabilities: [KWSClasses]uint8{1, 2, 3, 4, 5, 6, 7, 8, 87, 9, 10},
-	}
-	payload, err := EncodeKWS(r)
+	payload, err := EncodeASR(r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := DecodeKWS(payload)
-	if err != nil || got != r {
-		t.Fatalf("kws roundtrip %+v %v", got, err)
+	if len(payload) != ASRPayloadSize {
+		t.Fatalf("asr payload len %d", len(payload))
 	}
-	if _, err := EncodeKWS(KWSResult{Label: 11}); err == nil {
-		t.Fatal("invalid kws label encoded")
+	got, err := DecodeASR(payload)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := EncodeKWS(KWSResult{Confidence: 101}); err == nil {
-		t.Fatal("invalid kws confidence encoded")
+	if got != r {
+		t.Fatalf("asr roundtrip:\n got %+v\nwant %+v", got, r)
+	}
+	if _, err := EncodeASR(ASRResult{Text: string(make([]byte, ASRTextMax+1))}); err == nil {
+		t.Fatal("overlong asr text encoded")
+	}
+	if _, err := EncodeASR(ASRResult{Language: [8]byte{0x01}}); err == nil {
+		t.Fatal("bad asr language encoded")
 	}
 	bad := append([]byte(nil), payload...)
-	bad[4] = 11
-	if _, err := DecodeKWS(bad); err == nil {
-		t.Fatal("invalid kws label decoded")
+	bad[12] = 0xE9
+	bad[13] = 0x03
+	if _, err := DecodeASR(bad); err == nil {
+		t.Fatal("overlong asr text decoded")
 	}
 	bad = append([]byte(nil), payload...)
-	bad[7] = 1
-	if _, err := DecodeKWS(bad); err == nil {
-		t.Fatal("nonzero kws reserved accepted")
+	bad[16] = 0x1f
+	if _, err := DecodeASR(bad); err == nil {
+		t.Fatal("bad asr language decoded")
 	}
-	bad = append([]byte(nil), payload...)
-	bad[19] = 1
-	if _, err := DecodeKWS(bad); err == nil {
-		t.Fatal("nonzero kws reserved2 accepted")
+	if _, err := DecodeASR(make([]byte, ASRPayloadSize-1)); err == nil {
+		t.Fatal("short asr payload accepted")
+	}
+	empty := ASRResult{ResultSeq: 8, Status: ASRStatusEmpty}
+	p, err := EncodeASR(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ge, err := DecodeASR(p)
+	if err != nil || ge != empty {
+		t.Fatalf("empty asr roundtrip %+v %v", ge, err)
 	}
 }
 

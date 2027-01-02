@@ -6,6 +6,8 @@
 
 ## Summary
 
+> **2027-01-02 架构修订 B（覆盖下方旧 KWS/NPU 设计）**：PC 本地运行 ASR 服务（支持中文/英文），板端调用 HTTP API 并通过 UDP `ASR_RESULT`（type 11）把字幕回传客户端；客户端增加字幕页与 ffmpeg 多格式解码。PL 仅保留 `audio_ctrl`（VERSION/LEDS/ID）驱动 4 LED；ML/KWS/PL NPU 训练与 RTL 任务取消（tasks Phase 9 替代）。详见 `contracts/npu-registers.md`（已修订为 PL/ASR 契约）和 `research.md` D12。
+
 在全新 orphan 分支上从零构建一个实时音频处理系统：Windows 11 的 Go + Wails 客户端 `audio-link.exe` 选择 WAV/MP3，按 5 ms 块经 UDP 把 48 kHz 立体声 PCM 发给 Zynq AX7Z020 板子；板端 Go 守护进程 `audio-noded` 执行 biquad EQ、立体声中置人声提取、平稳谱减降噪、1024 点 FFT 频谱，以及 16 kHz VAD/log-mel 特征；KWS CNN（10 关键词 + unknown，int8）由 PL 自研 NPU 通过 AXI4-Lite `/dev/mem` 推理；客户端实时播放回传音频并显示频谱/关键词/状态。最终交付新 Vivado 工程、新 Xilinx XSA、SDT/机器配置/Yocto layer、`.wic.xz` + `BOOT.BIN`、CI/Release。
 
 核心取舍：**PS Go 负责 48 kHz DSP 与流控，PL 只实现计算量最大的 KWS CNN NPU**。Cortex-A9 对 48 kHz 滤波/STFT 余量充足；把滤波器搬进 PL 需要额外 DMA/时序/驱动复杂度而没有显著收益。M1/M2 可把 `audio-noded` SCP 到现有 Linux 临时验证；M3/M4 必须用新项目生成的 `BOOT.BIN` + `.wic.xz` 验收。
@@ -26,7 +28,7 @@
 
 **Performance Goals**: 音频流 48 kHz/立体声/5 ms 块持续无欠载；板端单块处理平均 <3 ms、最大 <10 ms；PL KWS 推理 ≤20 ms；KWS 结果 <300 ms 出现；总估计延迟 ≤80 ms；10 分钟稳定
 
-**Constraints**: UDP `ZAS1`、固定采样格式、无 TCP 音频、无 PL 外部引脚/DMA/中断；AXI4-Lite `0x4000_0000` 64 KB；PL 资源 LUT ≤45k、FF ≤90k、BRAM ≤100/140、DSP ≤40/220；WNS ≥0；镜像需 `BOOT.BIN` 大写放 FAT 根；PHY 地址 3；`pl_ready`/`kws_ready` 状态必须如实上报
+**Constraints**: UDP `ZAS1`、固定采样格式、无 TCP 音频、 除 `led_n[3:0]` 外无 PL 外部引脚/DMA/中断；AXI4-Lite `0x4000_0000` 64 KB；`LEDS` 寄存器（0x000C）控制 4 个低电平点亮 LED（J14/K14/J18/H18，Bank35 LVCMOS33）；PL 资源 LUT ≤45k、FF ≤90k、BRAM ≤100/140、DSP ≤40/220；WNS ≥0；镜像需 `BOOT.BIN` 大写放 FAT 根；PHY 地址 3；`pl_ready`/`kws_ready` 状态必须如实上报
 
 **Scale/Scope**: 1 个 Windows 客户端 + 1 个板端守护进程 + 1 个 NPU RTL 核 + 1 个新板级镜像/CI；UI 6 个页面；协议 10 种包；模型 14.3 KB 权重/2.35M MAC
 
@@ -37,8 +39,9 @@
 - **Scope Honesty**: spec/plan/UI 明确 KWS 非 ASR、人声提取非 AI 分离、降噪非 AI；无虚假能力声明。PASS
 - **Evidence-First Gates**: 每阶段有可执行测试/证据路径（`go test`、`verify_model.py`、XSim、Vivado timing、`e2e-board.ps1`、`artifacts/acceptance/*.json`）。PASS
 - **Protocol Compatibility**: `contracts/udp-protocol.md` 固定包头/载荷/错误码/标签；黄金字节测试；无静默降级。PASS
-- **Hardware/Efficient Boundary**: 48 kHz DSP 留在 PS Go；PL 只放 KWS NPU，AXI4-Lite 无 DMA/中断；有性能测量门禁。PASS
+- **Hardware/Efficient Boundary**: 48 kHz DSP 留在 PS Go；PL 只放 KWS NPU + 4 LED 状态输出，AXI4-Lite 无 DMA/中断；有性能测量门禁。PASS
 - **Bit-Exact Model / Reproducible Factory**: 模型文件/测试向量/生成 SV 提交；XSim 与 Go/Python 逐字一致；新 XSA→SDT→机器→layer→image/boot 流程。PASS
+- **LED 状态**：4 个 PL Bank35 LED 低有效，`LEDS` 寄存器（0x000C）+ 16 组合映射在 `contracts/npu-registers.md` 2.1 固定；RTL/板端/验收均覆盖。PASS
 - **Fresh Project Isolation**: orphan 分支 `audio-link`，无旧项目源码/spec/驱动/Vivado；旧 main 保留归档。PASS
 
 无违规项，Complexity Tracking 无需填。

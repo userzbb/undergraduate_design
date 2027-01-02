@@ -8,6 +8,8 @@
 
 **Input**: User description: "做一个很全面的音频系统：Win11 exe 客户端按按钮选择音频文件，经网线实时传给 Zynq AX7Z020 板子处理并回传播放；支持人声提取（纯清唱）、多个滤波/EQ 方案切换、降噪、实时频谱、语音识别；客户端有多个界面，板子上有对应功能；用 Go 写客户端与板端程序；新分支全新项目，最终替代旧仓库项目。"
 
+> **2027-01-02 架构修订（用户选择 B，优先于下文旧 KWS/PL NPU 条目）**：语音识别改为 **PC 本地 ASR 服务**（`asr/`，多语言 Whisper 兼容引擎，**必须支持中文和英文**，自动检测或 `zh`/`en` 强制）；板端 `audio-noded` 通过 HTTP `POST /v1/transcribe` 调用 PC 服务（`--asr-url`），结果用 `ASR_RESULT`（UDP type 11，UTF-8，`language`=`zh`/`en`）回传客户端；客户端“语音关键词”页面改为“歌词/字幕”页面，支持 WAV/MP3/FLAC/OGG/AAC/M4A（PC 端 ffmpeg 解码）。PL 不再实现 KWS CNN/NPU，只保留 4 LED 状态/版本控制器 `audio_ctrl`（AXI-Lite `0x4000_0000`，`LEDS` 0x000C；bit2 表示 ASR 就绪）。旧的 10 词 KWS/PL NPU/权重/训练要求失效；对应任务由 `tasks.md` Phase 9 替换。
+
 ## User Scenarios & Testing
 
 ### User Story 1 - 实时流播放与滤波/EQ (Priority: P1)
@@ -22,7 +24,8 @@
 
 1. **Given** 板子与 PC 直连且 `audio-noded` 运行，**When** 用户在客户端选择 30 s WAV 并点击播放，**Then** 客户端显示连接/RTT/流计数，板子回传音频被连续播放且无欠载。
 2. **Given** 音频正在播放，**When** 用户切换到“低通 1 kHz”预设，**Then** 配置 ACK 成功，10 kHz 测试分量相对输入衰减 ≥30 dB，且其他界面状态保持。
-3. **Given** 用户处于“自定义”页面，**When** 添加不超过 6 级滤波器并修改 fc/Q/gain，**Then** 参数校验通过并实时生效；非法参数被拒绝且旧配置继续播放。
+ 3. **Given** 用户处于“自定义”页面，**When** 添加不超过 6 级滤波器并修改 fc/Q/gain，**Then** 参数校验通过并实时生效；非法参数被拒绝且旧配置继续播放。
+4. **Given** 板子运行且 4 个 LED 接在 PL Bank35，**When** 流/处理/KWS/告警状态变化，**Then** 4 个 LED 按 `contracts/npu-registers.md` 的 16 组合位掩码（`LED4..LED1` = bit3..bit0，低电平点亮）显示当前状态。
 
 ### User Story 2 - 人声提取、降噪与实时频谱 (Priority: P2)
 
@@ -93,14 +96,15 @@
 - **FR-008**: 板端 MUST 实现立体声中心人声提取（512 点 STFT，hop 128，Hann，中置掩蔽），启用时输出居中单声道。
 - **FR-009**: 板端 MUST 实现平稳噪声谱减（1 s 噪声学习、强度 0–100），未学习时拒绝开启降噪。
 - **FR-010**: 板端 MUST 对最终输出每 50 ms 计算 1024 点 FFT 并发送 512 个归一化幅度 bin（0–12 kHz）。
-- **FR-011**: 板端 MUST 从原始输入下采样为 16 kHz 单声道，执行 VAD 与 log-mel 40×49 特征提取，并每 200 ms 输出 KWS 结果。
-- **FR-012**: 系统 MUST 支持固定标签 `yes,no,up,down,left,right,on,off,stop,go,unknown` 的 int8 KWS 模型，测试集 top-1 ≥85%。
-- **FR-013**: PL MUST 实现 `audio_npu` AXI4-Lite 从机（基址 `0x4000_0000`），寄存器/输入输出布局符合 `contracts/npu-registers.md`，单次推理 ≤20 ms。
-- **FR-014**: 板端 MUST 通过 `/dev/mem` mmap 访问 NPU；若 `VERSION` 不匹配则 `pl_ready=0`，KWS 不可用但不影响其他功能；`--software-kws` 仅用于开发测试。
+- **FR-011**（修订 B）: 板端 MUST 实现本地 ASR 客户端：在 ASR 开启时，每 1 s 取最近 3 s 的 48 kHz 立体声窗口 POST 到 PC `--asr-url` 的 `/v1/transcribe`（支持 `language=auto|zh|en`），并把 UTF-8 文本以 `ASR_RESULT` type 11 回传；超时/错误发送 status=1 且不影响音频/DSP。
+- **FR-012**（修订 B）: PC 本地 ASR 服务 MUST 支持**中文和英文**识别（自动检测/强制语言），支持 UTF-8 字幕输出；客户端提供歌词/字幕页面并显示语言/窗口时间/最近结果；测试覆盖中文和英文样例。支持 WAV/MP3/FLAC/OGG/AAC/M4A（PC 端 ffmpeg 解码）。
+- **FR-013**（修订 B）: PL MUST 实现最小 AXI4-Lite 控制器 `audio_ctrl`（基址 `0x4000_0000`，VERSION 0x00010000，LEDS 0x000C，ID 0x41554449），顶层 `led_n[3:0]` 低有效驱动 LED1..LED4（J14/K14/J18/H18，Bank35 LVCMOS33）；不包含 KWS/NPU 计算。
+- **FR-014**（修订 B）: 板端 MUST 通过 `/dev/mem` mmap `audio_ctrl`；`VERSION` 不匹配则 `pl_ready=0` 且 LED 不可控（不影响音频/DSP）；`--asr-url` 为空且开启 ASR 时 CONFIG 返回 ACK 错误码 6（ASR 不可用）。
 - **FR-015**: 系统 MUST 提供新的 Vivado 重建脚本、XSim 测试台与新 Yocto layer（`audio-noded` 服务、静态 IP、SSH 公钥、PHY 地址 3），生成 `.wic.xz` 与 `BOOT.BIN`。
 - **FR-016**: 系统 MUST 提供托管轻量 CI（Go 测试/前端构建/Windows exe）与自托管 Vivado/EDF workflow，不写死 runner 绝对路径。
 - **FR-017**: 系统 MUST 提供 `audio-e2e` 上板验收工具与 `artifacts/acceptance/*.json` 证据，覆盖流、滤波、人声、降噪、频谱、KWS、长稳与延迟。
 - **FR-018**: 系统 MUST 遵守错误处理：非法 CONFIG 返回 ACK 错误码；无流时学习噪声/控制返回错误；未知包忽略并计数；不静默降级。
+- **FR-019**（修订 B）: 系统 MUST 使用板载 4 个 LED（LED1 J14 / LED2 K14 / LED3 J18 / LED4 H18，PL Bank35，低电平点亮）表示状态：bit0 流激活、bit1 处理（EQ/人声/降噪有效）、bit2 ASR 就绪、bit3 注意/告警；`audio_ctrl` 的 `LEDS` 寄存器（0x000C）控制，完整 16 组合按 `contracts/npu-registers.md` 映射，状态变化后立即更新。
 
 ### Key Entities
 
@@ -112,6 +116,7 @@
 - **KwsResult**: 11 类概率/标签、置信度、VAD 与 sample_index。
 - **ModelSpec**: KWS 模型元数据（版本、训练/量化参数、层形状、qmul/shift、标签顺序、准确率）。
 - **BoardImage**: 新 XSA/bitstream/SDT、`.wic.xz`、`BOOT.BIN`、SHA256SUMS 组成的交付产物集合。
+- **LedState**: 4-bit 状态位（bit0 流、bit1 处理、bit2 KWS、bit3 注意），写入 `LEDS` 寄存器并映射到低有效 `led_n[3:0]`。
 
 ## Success Criteria
 
@@ -122,6 +127,7 @@
 - **SC-003**: KWS int8 测试集 top-1 ≥85%；PL 3 组向量 logits 与 Go 参考逐字一致；板端关键词结果 <300 ms 出现。
 - **SC-004**: 同时开启全部功能连续运行 10 分钟，板端单块处理平均 <3 ms、最大 <10 ms，客户端不崩溃；总估计延迟 ≤80 ms。
 - **SC-005**: 新镜像 `.wic.xz` + `BOOT.BIN` 在 SD 卡启动后无需手工操作即进入 `audio-noded.service`，PC 可 ping 通并开始流；托管 CI 绿、自托管硬件/镜像 workflow 产出并通过 SHA256 校验。
+- **SC-006**: 4 个 LED 上电全灭（0000）；开始流、开启 EQ/人声/降噪、启用 KWS、产生告警时分别点亮对应位，至少覆盖 0000、0001、0011、0101、0111、1111 六种组合并与 `LEDS` 寄存器一致。
 
 ## Assumptions
 

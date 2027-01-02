@@ -10,26 +10,26 @@ import (
 )
 
 const (
-	Magic         = "ZAS1"
-	HeaderSize    = 32
-	MaxPacket     = HeaderSize + SpectrumSize
-	AudioRate     = 48000
-	AudioCh       = 2
-	AudioFrames   = 240
-	AudioBytes    = AudioFrames * AudioCh * 2
-	BlockMillis   = 5
-	ConfigSize    = 128
-	AckSize       = 8
-	ControlSize   = 4
-	StatusSize    = 64
-	SpectrumBins  = 512
-	SpectrumSize  = 8 + SpectrumBins*2
-	KWSClasses    = 11
-	KWSSize       = 24
-	PingSize      = 8
-	PongSize      = 8
-	ConfigVersion = 1
-	AckVersion    = 1
+	Magic          = "ZAS1"
+	HeaderSize     = 32
+	MaxPacket      = HeaderSize + SpectrumSize
+	AudioRate      = 48000
+	AudioCh        = 2
+	AudioFrames    = 240
+	AudioBytes     = AudioFrames * AudioCh * 2
+	BlockMillis    = 5
+	ConfigSize     = 128
+	AckSize        = 8
+	ControlSize    = 4
+	StatusSize     = 64
+	SpectrumBins   = 512
+	SpectrumSize   = 8 + SpectrumBins*2
+	ASRPayloadSize = 1024
+	ASRTextMax     = 1000
+	PingSize       = 8
+	PongSize       = 8
+	ConfigVersion  = 1
+	AckVersion     = 1
 )
 
 // PacketType values are part of the v1 protocol contract.
@@ -42,10 +42,11 @@ const (
 	TypeAck           PacketType = 4
 	TypeStatus        PacketType = 5
 	TypeSpectrum      PacketType = 6
-	TypeKWSResult     PacketType = 7
-	TypeControl       PacketType = 8
-	TypePing          PacketType = 9
-	TypePong          PacketType = 10
+	// 7 is reserved (former KWS result, removed in favor of ASR)
+	TypeControl   PacketType = 8
+	TypePing      PacketType = 9
+	TypePong      PacketType = 10
+	TypeASRResult PacketType = 11
 )
 
 func (t PacketType) String() string {
@@ -62,8 +63,8 @@ func (t PacketType) String() string {
 		return "STATUS"
 	case TypeSpectrum:
 		return "SPECTRUM"
-	case TypeKWSResult:
-		return "KWS_RESULT"
+	case TypeASRResult:
+		return "ASR_RESULT"
 	case TypeControl:
 		return "CONTROL"
 	case TypePing:
@@ -88,8 +89,8 @@ func ExpectedPayloadSize(t PacketType) (int, bool) {
 		return StatusSize, true
 	case TypeSpectrum:
 		return SpectrumSize, true
-	case TypeKWSResult:
-		return KWSSize, true
+	case TypeASRResult:
+		return ASRPayloadSize, true
 	case TypeControl:
 		return ControlSize, true
 	case TypePing:
@@ -276,7 +277,7 @@ const (
 	StatusBadParams      uint8 = 3
 	StatusNoStream       uint8 = 4
 	StatusNoNoiseProfile uint8 = 5
-	StatusNPUNotReady    uint8 = 6
+	StatusASRUnavailable uint8 = 6
 )
 
 // Ack is the 8-byte ACK payload.
@@ -326,8 +327,8 @@ func AckStatusText(status uint8) string {
 		return "no active stream"
 	case StatusNoNoiseProfile:
 		return "noise profile not learned"
-	case StatusNPUNotReady:
-		return "NPU not ready"
+	case StatusASRUnavailable:
+		return "ASR service unavailable"
 	default:
 		return fmt.Sprintf("unknown error %d", status)
 	}

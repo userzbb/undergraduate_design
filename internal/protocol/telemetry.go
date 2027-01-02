@@ -10,11 +10,11 @@ const (
 	FlagPLReady       uint32 = 1 << 0
 	FlagNoiseReady    uint32 = 1 << 1
 	FlagNoiseLearning uint32 = 1 << 2
-	FlagKWSReady      uint32 = 1 << 3
+	FlagASRReady      uint32 = 1 << 3
 	FlagStreamActive  uint32 = 1 << 4
 	FlagDenoiseActive uint32 = 1 << 5
 	FlagVocalActive   uint32 = 1 << 6
-	FlagKWSActive     uint32 = 1 << 7
+	FlagASRActive     uint32 = 1 << 7
 )
 
 // Status is the 64-byte STATUS payload.
@@ -120,62 +120,84 @@ func DecodeSpectrum(payload []byte) (uint32, []uint16, error) {
 	return le.Uint32(payload[0:4]), mags, nil
 }
 
-// KWS labels are fixed by the contract.
-var KWSLabels = [KWSClasses]string{
-	"yes", "no", "up", "down", "left", "right", "on", "off", "stop", "go", "unknown",
+// ASR result statuses and flags.
+const (
+	ASRStatusOK    uint8 = 0
+	ASRStatusError uint8 = 1
+	ASRStatusEmpty uint8 = 2
+	ASRFlagFinal   uint8 = 1
+)
+
+// ASRResult is the 1024-byte ASR_RESULT payload carrying one subtitle window.
+type ASRResult struct {
+	ResultSeq     uint32
+	WindowStartMs uint32
+	WindowEndMs   uint32
+	TextLen       uint16
+	Status        uint8
+	Flags         uint8
+	Language      [8]byte
+	Text          string
 }
 
-// KWSResult is the 24-byte KWS_RESULT payload.
-type KWSResult struct {
-	SampleIndex   uint32
-	Label         uint8
-	Confidence    uint8
-	VAD           bool
-	Probabilities [KWSClasses]uint8
-}
-
-func EncodeKWS(r KWSResult) ([]byte, error) {
-	if r.Label >= KWSClasses {
-		return nil, fmt.Errorf("protocol: kws label %d", r.Label)
+func EncodeASR(r ASRResult) ([]byte, error) {
+	if len(r.Text) > ASRTextMax {
+		return nil, fmt.Errorf("protocol: asr text length %d", len(r.Text))
 	}
-	if r.Confidence > 100 {
-		return nil, fmt.Errorf("protocol: kws confidence %d", r.Confidence)
+	text := []byte(r.Text)
+	if len(text) > ASRTextMax {
+		return nil, fmt.Errorf("protocol: asr text length %d", len(text))
 	}
-	b := make([]byte, KWSSize)
-	binary.LittleEndian.PutUint32(b[0:4], r.SampleIndex)
-	b[4] = r.Label
-	b[5] = r.Confidence
-	if r.VAD {
-		b[6] = 1
+	lang := r.Language[:]
+	for i, b := range lang {
+		if b == 0 {
+			break
+		}
+		if b < 0x20 || b > 0x7e {
+			return nil, fmt.Errorf("protocol: asr language byte %d", b)
+		}
+		lang[i] = b
 	}
-	copy(b[8:19], r.Probabilities[:])
+	b := make([]byte, ASRPayloadSize)
+	le := binary.LittleEndian
+	le.PutUint32(b[0:4], r.ResultSeq)
+	le.PutUint32(b[4:8], r.WindowStartMs)
+	le.PutUint32(b[8:12], r.WindowEndMs)
+	le.PutUint16(b[12:14], uint16(len(text)))
+	b[14] = r.Status
+	b[15] = r.Flags
+	copy(b[16:24], r.Language[:])
+	copy(b[24:24+len(text)], text)
 	return b, nil
 }
 
-func DecodeKWS(payload []byte) (KWSResult, error) {
-	if len(payload) != KWSSize {
-		return KWSResult{}, fmt.Errorf("protocol: kws payload %d", len(payload))
+func DecodeASR(payload []byte) (ASRResult, error) {
+	if len(payload) != ASRPayloadSize {
+		return ASRResult{}, fmt.Errorf("protocol: asr payload %d", len(payload))
 	}
-	r := KWSResult{
-		SampleIndex: binary.LittleEndian.Uint32(payload[0:4]),
-		Label:       payload[4],
-		Confidence:  payload[5],
-		VAD:         payload[6] != 0,
+	le := binary.LittleEndian
+	n := int(le.Uint16(payload[12:14]))
+	if n > ASRTextMax {
+		return ASRResult{}, fmt.Errorf("protocol: asr text length %d", n)
 	}
-	if r.Label >= KWSClasses {
-		return KWSResult{}, fmt.Errorf("protocol: kws label %d", r.Label)
+	r := ASRResult{
+		ResultSeq:     le.Uint32(payload[0:4]),
+		WindowStartMs: le.Uint32(payload[4:8]),
+		WindowEndMs:   le.Uint32(payload[8:12]),
+		TextLen:       uint16(n),
+		Status:        payload[14],
+		Flags:         payload[15],
 	}
-	if r.Confidence > 100 {
-		return KWSResult{}, fmt.Errorf("protocol: kws confidence %d", r.Confidence)
-	}
-	if payload[7] != 0 {
-		return KWSResult{}, fmt.Errorf("protocol: kws reserved=%d", payload[7])
-	}
-	copy(r.Probabilities[:], payload[8:19])
-	for _, v := range payload[19:24] {
-		if v != 0 {
-			return KWSResult{}, fmt.Errorf("protocol: kws reserved2 nonzero")
+	copy(r.Language[:], payload[16:24])
+	for i, b := range r.Language {
+		if b == 0 {
+			break
 		}
+		if b < 0x20 || b > 0x7e {
+			return ASRResult{}, fmt.Errorf("protocol: asr language byte %d", b)
+		}
+		_ = i
 	}
+	r.Text = string(payload[24 : 24+n])
 	return r, nil
 }
