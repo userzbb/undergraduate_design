@@ -678,6 +678,87 @@ func TestSpectrumSeqPolling(t *testing.T) {
 	}
 }
 
+// shiftingBus swaps the spectrum snapshot during a 512-word SPECTRUM register
+// scan, emulating a 20 Hz snapshot swap landing mid-transfer.
+type shiftingBus struct {
+	*fakeDSP
+	swapAt     int // swap once before this 1-based SPECTRUM word read; 0 = off
+	alwaysSwap bool
+	words      int
+	swaps      int
+}
+
+func (b *shiftingBus) Read32(off uint32) uint32 {
+	if off >= RegSpectrum && off < RegSpectrum+SpectrumBins*4 && off%4 == 0 {
+		b.words++
+		if b.alwaysSwap || (b.swapAt > 0 && b.words == b.swapAt) {
+			b.swaps++
+			b.fakeDSP.mu.Lock()
+			b.fakeDSP.seq++
+			base := uint32(9000 + b.swaps*100)
+			for k := range b.fakeDSP.spectrum {
+				b.fakeDSP.spectrum[k] = base + uint32(k)
+			}
+			b.fakeDSP.mu.Unlock()
+		}
+	}
+	return b.fakeDSP.Read32(off)
+}
+
+func TestReadSpectrumRetriesOnSnapshotSwap(t *testing.T) {
+	dsp := newFakeDSP()
+	buf := newFakeCoherent(16*SlotSize, 0x1F000000)
+	dma := &fakeDMA{dsp: dsp, coherent: buf}
+	bus := &shiftingBus{fakeDSP: dsp, swapAt: 100}
+	dev := NewDevice(bus, dma, buf)
+	if err := dev.BeginSession(protocol.DefaultConfig()); err != nil {
+		t.Fatal(err)
+	}
+	// Seed snapshot seq 7 after the session soft reset (which clears the
+	// fake's spectrum state and seq back to 0).
+	dsp.mu.Lock()
+	dsp.seq = 7
+	for k := range dsp.spectrum {
+		dsp.spectrum[k] = uint32(1000 + k)
+	}
+	dsp.mu.Unlock()
+	dst := make([]uint16, SpectrumBins)
+	seq, changed, err := dev.ReadSpectrum(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || seq != 8 {
+		t.Fatalf("seq=%d changed=%v, want 8/true", seq, changed)
+	}
+	for k := range SpectrumBins {
+		if want := uint16(9100 + k); dst[k] != want {
+			t.Fatalf("bin %d = %d, want %d (torn snapshot returned)", k, dst[k], want)
+		}
+	}
+	if bus.words != 2*SpectrumBins {
+		t.Fatalf("spectrum words read = %d, want 2 full scans", bus.words)
+	}
+}
+
+func TestReadSpectrumFailsWhenSnapshotKeepsChanging(t *testing.T) {
+	dsp := newFakeDSP()
+	buf := newFakeCoherent(16*SlotSize, 0x1F000000)
+	dma := &fakeDMA{dsp: dsp, coherent: buf}
+	bus := &shiftingBus{fakeDSP: dsp, alwaysSwap: true}
+	dev := NewDevice(bus, dma, buf)
+	if err := dev.BeginSession(protocol.DefaultConfig()); err != nil {
+		t.Fatal(err)
+	}
+	dst := make([]uint16, SpectrumBins)
+	seq, changed, err := dev.ReadSpectrum(dst)
+	if err == nil || changed || seq != 0 {
+		t.Fatalf("seq=%d changed=%v err=%v, want error", seq, changed, err)
+	}
+	if !dev.Ready() {
+		t.Fatal("unstable spectrum read faulted the device")
+	}
+}
+
 func TestDenoiseStrengthAndCoefScaling(t *testing.T) {
 	cases := []struct {
 		in   uint8

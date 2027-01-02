@@ -155,9 +155,16 @@ Register/stream behaviour:
 - Spectrum: `ReadSpectrum` polls `SPECTRUM_SEQ` (`0x001C`) at 20 Hz
   (daemon's existing `sendSpectrumLocked` tick) and reads the 512 × 32-bit
   bins at `0x3000..0x37FF` only when the sequence advanced; values clamp to
-  `uint16` to match the ZAS1 SPECTRUM payload.
+  `uint16` to match the ZAS1 SPECTRUM payload. The 512-word read is accepted
+  only when `SPECTRUM_SEQ` is unchanged before and after it (contract §6.4):
+  a snapshot swap during the read restarts the scan (up to 4 attempts) and a
+  still-changing snapshot returns an error without faulting the device.
 - Faults: any DMA timeout/error, DSP overflow status or status error call
   `fault()`, which clears `Ready()` (⇒ `FlagHWReady` and `FlagHWActive` drop).
+  A spectrum read error is telemetry-only and never faults the device.
+- Concurrency: `Device` serializes all register/DMA state with its own mutex
+  in addition to the server mutex; `Device` is safe if another goroutine later
+  polls status/spectrum.
 
 ## 4. Daemon integration (`internal/board`, `cmd/audio-noded`)
 
@@ -179,6 +186,9 @@ Daemon rules:
 - CONFIG with `HWAccel`: when streaming, the daemon begins/updates the
   hardware session (`BeginSession` on a fresh session or switch-on;
   `ApplyConfig` on updates). If the device was faulted it gets one `Reprobe()`.
+  A retransmitted CONFIG (same session, `seq` and payload as the last request
+  answered) replays the cached ACK without touching the DSP or the hardware
+  registers, so a retried `noise_learn=1` request does not restart learning.
 - Streaming: each accepted 240-frame input block goes through hardware when
   active; output is sent with the same sequence/timing as the CPU path.
   `inputFrames`/`outputFrames`, reorder/loss accounting, ASR tap windowing and
@@ -186,8 +196,8 @@ Daemon rules:
   for enabled EQ/vocal/(denoise with profile), so it covers the hardware path.
   `audio_ctrl` at `0x40000000` (ID/VERSION/LEDS) is unchanged.
 - **Fallback** (probe failure, `BeginSession`/`ApplyConfig` error, DMA timeout,
-  DMA error, `STATUS[3]` overflow, status error, spectrum read error, or the
-  client clearing `HWAccel`): `fallbackToCPULocked` logs the reason, clears
+  DMA error, `STATUS[3]` overflow, status error, or the client clearing
+  `HWAccel`): `fallbackToCPULocked` logs the reason, clears
   `hwActive` (and `FlagHWActive`; `FlagHWReady` clears too when the device
   faulted), resets the CPU chain (STFT/vocal/denoise smoothing/spectrum,
   512-frame latency FIFO re-prefilled), and the failing block is processed by
@@ -197,7 +207,12 @@ Daemon rules:
   (375 frames ≈ 1 s) and `noise_ready` re-asserts when done.
 - `CmdResetDSP`: resets hardware streaming state via `BeginSession` (soft
   reset clears the hardware noise profile; denoise learning restarts if it was
-  active/ready).
+  active/ready). Retransmitted RESET_DSP commands arriving before the next
+  audio block is processed (same burst, new `seq`) only re-ACK; the reset is
+  applied once per burst.
+- Spectrum telemetry errors: when `ReadSpectrum` fails, the daemon still sends
+  a SPECTRUM packet for that tick using the CPU analyzer bins (fed by the
+  hardware output) and keeps audio on the hardware path.
 - `CmdStop`/stream timeout: leaves the hardware session (next session soft
   resets); clears `FlagHWActive`.
 
