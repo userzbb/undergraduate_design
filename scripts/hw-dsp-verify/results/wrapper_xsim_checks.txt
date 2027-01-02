@@ -1,0 +1,129 @@
+CHECK regs.id PASS got=48574453
+CHECK regs.version PASS got=00010000
+CHECK regs.ctrl_reset PASS got=00000000
+CHECK regs.status_reset PASS got=00000000
+CHECK regs.strength_reset PASS got=00000000
+CHECK regs.block_reset_240 PASS got=240
+CHECK regs.progress_reset PASS got=00000000
+CHECK regs.spectrum_seq_reset PASS got=00000000
+CHECK regs.capabilities_0 PASS got=00000000
+CHECK regs.reserved_9c_0 PASS got=00000000
+CHECK regs.coef0_identity PASS got=00800000
+CHECK regs.coef1_zero PASS got=00000000
+CHECK regs.coef29_zero PASS got=00000000
+CHECK regs.read_no_side_effect PASS 
+CHECK regs.spectrum_before_seq_zero PASS 
+CHECK regs.spectrum_last_before_seq_zero PASS 
+CHECK regs.unmapped_read_2000 PASS 
+CHECK regs.unmapped_read_fffc PASS 
+CHECK regs.id_ro PASS 
+CHECK regs.unmapped_write_ignored PASS 
+CHECK regs.reserved_9c_write_ignored PASS 
+CHECK regs.strength_wstrb_merge PASS got=426
+CHECK regs.strength_clamp_ffffffff PASS got=32768
+CHECK regs.strength_clamp_8001 PASS got=32768
+CHECK regs.strength_32768_ok PASS got=32768
+CHECK regs.strength_rw PASS got=4660
+CHECK regs.block_clamp_0_to_1 PASS got=1
+CHECK regs.block_clamp_241_to_240 PASS got=240
+CHECK regs.block_clamp_max PASS got=240
+CHECK regs.block_rw PASS got=100
+CHECK regs.coef_sign_extend PASS got=ffffffff
+CHECK regs.coef_wstrb_merge PASS got=ffffff12
+CHECK regs.ctrl_rw PASS got=0000000e
+CHECK regs.ctrl_wstrb_zero_no_change PASS got=0000000e
+CHECK regs.ctrl_reserved_byte_ignored PASS got=0000000e
+CHECK regs.ctrl_bit6_reads_0 PASS got=00000000
+CHECK regs.ctrl_bit7_w1p_reads_0 PASS got=00000004
+CHECK regs.ctrl_softreset_call_done PASS 
+CHECK regs.ctrl_preserved_after_softreset PASS got=00000004
+CHECK regs.aw_w_order_w_first PASS got=273
+CHECK regs.bready_backpressure PASS ok=1 got=546
+CHECK regs.rready_backpressure PASS ok=1 got=48574453
+CHECK stream.disabled_tready0 PASS 
+CHECK stream.disabled_mvalid0 PASS 
+CHECK stream.first_output_after_4_hops PASS out=128
+CHECK stream.tlast_first_hop PASS err=0
+CHECK stream.tvalid_stable_hop0 PASS err=0
+CHECK stream.passthrough_hop0 PASS 
+CHECK stream.disabled_after_disable_tready0 PASS 
+CHECK stream.disabled_no_consume PASS out=128
+CHECK stream.resume_total_640 PASS ok=1 out=640
+CHECK stream.tlast_all_640 PASS err=0
+CHECK stream.data_order_640 PASS 
+CHECK stream.bp_valid_held_1500 PASS valid=1 out=0
+CHECK stream.bp_no_loss_tlast_stable PASS ok=1 out=128 tlast=0 stab=0
+CHECK stream.bp_data_preserved PASS 
+CHECK stream.reset_tready0_mvalid0 PASS 
+CHECK stream.reset_clears_ctrl PASS got=00000000
+CHECK stream.reset_clears_strength PASS got=00000000
+CHECK stream.reset_tready0_after_release_disabled PASS 
+CHECK srst.strength_cfg PASS 
+CHECK srst.block_cfg PASS 
+CHECK srst.coef0_cfg PASS 
+CHECK srst.coef1_cfg PASS got=fffff000
+CHECK srst.coef29_cfg PASS 
+CHECK srst.ctrl_cfg PASS got=0000001d
+CHECK srst.run1_outputs_640 PASS ok=1 out=640
+CHECK srst.seq_nonzero_before_reset PASS seq=4
+CHECK srst.reset1_done PASS 
+CHECK srst.reset2_done PASS 
+CHECK srst.ctrl_preserved PASS got=0000001d
+CHECK srst.strength_preserved PASS got=12345
+CHECK srst.block_preserved PASS got=123
+CHECK srst.coef0_preserved PASS got=00400000
+CHECK srst.coef1_preserved PASS got=fffff000
+CHECK srst.coef29_preserved PASS got=00012345
+CHECK srst.seq_cleared PASS got=0
+CHECK srst.progress_cleared PASS got=0
+CHECK srst.status_noise_cleared PASS got=00000011
+CHECK srst.run2_outputs_640 PASS ok=1 out=640
+CHECK srst.rerun_bit_identical PASS 
+CHECK learn.start_learning_status PASS status ok=1
+CHECK learn.start_progress_0 PASS got=0
+CHECK learn.progress_1 PASS 
+CHECK learn.status_learning_1 PASS status=00000015
+CHECK learn.progress_2 PASS 
+CHECK learn.1to1_progress_stays_2 PASS got=2
+CHECK learn.1to1_still_learning PASS status=00000015
+CHECK learn.progress_3 PASS 
+CHECK learn.abort_progress_frozen_3 PASS got=3
+CHECK learn.abort_status_ready0_learn0 PASS status=00000011
+CHECK learn.abort_ctrl5_reads_0 PASS ctrl=00000001
+CHECK learn.abort_no_further_accum PASS got=3
+CHECK learn.restart_progress_0 PASS got=0
+CHECK learn.complete_ready_progress375 PASS ok=1
+CHECK learn.complete_progress_375 PASS got=375
+CHECK learn.complete_learning_0 PASS status=00000013
+CHECK learn.complete_ctrl5_autoclear PASS ctrl=00000001
+CHECK learn.no_restart_progress_375 PASS got=375
+CHECK learn.no_restart_ready1 PASS status=00000013
+CHECK learn.error_sticky_set PASS status=0000001b
+CHECK learn.softreset_done PASS 
+CHECK learn.softreset_clears_progress PASS got=0
+CHECK learn.softreset_clears_error_ready PASS status=00000011
+CHECK spec.seq_1_after_first_snapshot PASS 
+CHECK spec.first_outputs_128 PASS 
+CHECK spec.read_512_bins_pattern_A PASS 
+CHECK spec.seq_stable_after_full_read PASS got=1
+CHECK spec.seq_still_1_mid_snapshot PASS got=1
+CHECK spec.old_bank_retained_mid_snapshot PASS got=0000100a
+CHECK spec.old_bank_last_word_retained PASS got=000011ff
+CHECK spec.seq_2_after_second_snapshot PASS 
+CHECK spec.read_512_bins_pattern_B PASS 
+CHECK spec.mid_scan_seq_changed PASS s1=2 s2=3
+CHECK spec.mid_scan_each_word_from_a_bank PASS saw_old=1 saw_new=0
+CHECK spec.mid_scan_no_tearing PASS all_old=1 all_new=0 saw_old=1 saw_new=0
+CHECK spec.reread_after_swap_consistent PASS 
+CHECK spec.final_seq_3 PASS got=3
+CHECK cfg.hop4_output_ready PASS 
+CHECK cfg.hop4_stamped_old_ctrl PASS got=c0de0001 exp=c0de0001
+CHECK cfg.hop4_stamped_old_strength PASS got=beef1111
+CHECK cfg.hop5_output_ready PASS 
+CHECK cfg.hop5_stamped_new_ctrl PASS got=c0de0003 exp=c0de0003
+CHECK cfg.hop5_stamped_new_strength PASS got=beef2222
+CHECK cfg.strength_readback_new PASS got=00002222
+CHECK srst_spec.setup_outputs_128 PASS 
+CHECK srst_spec.stub_emitting_spec PASS 
+CHECK srst_spec.soft_reset_completes_during_spec PASS soft_reset_req=0 core_state=0 stub_state=0 spec_tready=1 spec_tvalid=0
+SUMMARY checks=128 pass=128 fail=0

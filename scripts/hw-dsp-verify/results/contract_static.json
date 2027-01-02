@@ -1,0 +1,794 @@
+[
+  {
+    "check": "wrapper.module_name",
+    "ok": true,
+    "severity": "info",
+    "detail": "module audio_dsp_top"
+  },
+  {
+    "check": "wrapper.ports",
+    "ok": true,
+    "severity": "info",
+    "detail": "29 contract ports present"
+  },
+  {
+    "check": "wrapper.extra_ports",
+    "ok": true,
+    "severity": "info",
+    "detail": "none"
+  },
+  {
+    "check": "wrapper.dir.s_axis_tready",
+    "ok": true,
+    "severity": "info",
+    "detail": "s_axis_tready is output"
+  },
+  {
+    "check": "wrapper.dir.m_axis_tvalid",
+    "ok": true,
+    "severity": "info",
+    "detail": "m_axis_tvalid is output"
+  },
+  {
+    "check": "wrapper.dir.m_axis_tlast",
+    "ok": true,
+    "severity": "info",
+    "detail": "m_axis_tlast is output"
+  },
+  {
+    "check": "wrapper.dir.m_axis_tdata",
+    "ok": true,
+    "severity": "info",
+    "detail": "m_axis_tdata is output"
+  },
+  {
+    "check": "wrapper.dir.s_axis_tdata",
+    "ok": true,
+    "severity": "info",
+    "detail": "s_axis_tdata is input"
+  },
+  {
+    "check": "wrapper.dir.s_axis_tvalid",
+    "ok": true,
+    "severity": "info",
+    "detail": "s_axis_tvalid is input"
+  },
+  {
+    "check": "wrapper.dir.m_axis_tready",
+    "ok": true,
+    "severity": "info",
+    "detail": "m_axis_tready is input"
+  },
+  {
+    "check": "wrapper.axis.width",
+    "ok": true,
+    "severity": "info",
+    "detail": "s_axis_tdata [31:0]"
+  },
+  {
+    "check": "wrapper.axis.width_m",
+    "ok": true,
+    "severity": "info",
+    "detail": "m_axis_tdata [31:0]"
+  },
+  {
+    "check": "wrapper.attr.clock ASSOCIATED_BUSIF",
+    "ok": true,
+    "severity": "info",
+    "detail": "present: ASSOCIATED_BUSIF s_axi:s_axis:m_axis"
+  },
+  {
+    "check": "wrapper.attr.clock ASSOCIATED_RESET",
+    "ok": true,
+    "severity": "info",
+    "detail": "present: ASSOCIATED_RESET s_axi_aresetn"
+  },
+  {
+    "check": "wrapper.attr.active-low reset polarity",
+    "ok": true,
+    "severity": "info",
+    "detail": "present: POLARITY ACTIVE_LOW"
+  },
+  {
+    "check": "wrapper.attr.s_axi AXI4LITE",
+    "ok": true,
+    "severity": "info",
+    "detail": "present: PROTOCOL AXI4LITE"
+  },
+  {
+    "check": "wrapper.attr.32-bit AXI-Lite",
+    "ok": true,
+    "severity": "info",
+    "detail": "present: DATA_WIDTH 32"
+  },
+  {
+    "check": "wrapper.attr.AXIS 4-byte TDATA",
+    "ok": true,
+    "severity": "info",
+    "detail": "present: TDATA_NUM_BYTES 4"
+  },
+  {
+    "check": "wrapper.attr.AXIS HAS_TLAST",
+    "ok": true,
+    "severity": "info",
+    "detail": "present: HAS_TLAST 1"
+  },
+  {
+    "check": "wrapper.attr.AXIS HAS_TREADY",
+    "ok": true,
+    "severity": "info",
+    "detail": "present: HAS_TREADY 1"
+  },
+  {
+    "check": "wrapper.attr.100 MHz clock hint",
+    "ok": true,
+    "severity": "info",
+    "detail": "present: FREQ_HZ 100000000"
+  },
+  {
+    "check": "wrapper.id_literal",
+    "ok": true,
+    "severity": "info",
+    "detail": "DSP_ID 0x48574453"
+  },
+  {
+    "check": "wrapper.version_literal",
+    "ok": true,
+    "severity": "info",
+    "detail": "DSP_VERSION 0x00010000"
+  },
+  {
+    "check": "wrapper.coef_one",
+    "ok": true,
+    "severity": "info",
+    "detail": "COEF_ONE = 28'h0800000 (Q5.23 1.0)"
+  },
+  {
+    "check": "wrapper.capabilities_zero",
+    "ok": true,
+    "severity": "info",
+    "detail": "CAPABILITIES reads 0 (no ASR tap)"
+  },
+  {
+    "check": "wrapper.no_asr_port",
+    "ok": true,
+    "severity": "info",
+    "detail": "no m_axis_asr (consistent with CAPABILITIES[0]=0)"
+  },
+  {
+    "check": "wrapper.tlast_hop",
+    "ok": true,
+    "severity": "info",
+    "detail": "m_axis_tlast at beat 127 of 128-frame hop"
+  },
+  {
+    "check": "wrapper.tready_gate",
+    "ok": true,
+    "severity": "info",
+    "detail": "s_axis_tready gated by reset and CTRL.enable"
+  },
+  {
+    "check": "wrapper.spec_range",
+    "ok": true,
+    "severity": "info",
+    "detail": "SPECTRUM window words 0x0C00..0x0DFF (0x3000..0x37FC)"
+  },
+  {
+    "check": "wrapper.word.W_ID",
+    "ok": true,
+    "severity": "info",
+    "detail": "W_ID=0x0000 as expected"
+  },
+  {
+    "check": "wrapper.word.W_VERSION",
+    "ok": true,
+    "severity": "info",
+    "detail": "W_VERSION=0x0001 as expected"
+  },
+  {
+    "check": "wrapper.word.W_CTRL",
+    "ok": true,
+    "severity": "info",
+    "detail": "W_CTRL=0x0002 as expected"
+  },
+  {
+    "check": "wrapper.word.W_STATUS",
+    "ok": true,
+    "severity": "info",
+    "detail": "W_STATUS=0x0003 as expected"
+  },
+  {
+    "check": "wrapper.word.W_STRENGTH",
+    "ok": true,
+    "severity": "info",
+    "detail": "W_STRENGTH=0x0004 as expected"
+  },
+  {
+    "check": "wrapper.word.W_BLOCK",
+    "ok": true,
+    "severity": "info",
+    "detail": "W_BLOCK=0x0005 as expected"
+  },
+  {
+    "check": "wrapper.word.W_PROGRESS",
+    "ok": true,
+    "severity": "info",
+    "detail": "W_PROGRESS=0x0006 as expected"
+  },
+  {
+    "check": "wrapper.word.W_SPECTRUMSEQ",
+    "ok": true,
+    "severity": "info",
+    "detail": "W_SPECTRUMSEQ=0x0007 as expected"
+  },
+  {
+    "check": "wrapper.word.W_COEF0",
+    "ok": true,
+    "severity": "info",
+    "detail": "W_COEF0=0x0008 as expected"
+  },
+  {
+    "check": "wrapper.word.W_COEF_LAST",
+    "ok": true,
+    "severity": "info",
+    "detail": "W_COEF_LAST=0x0025 as expected"
+  },
+  {
+    "check": "wrapper.word.W_CAPS",
+    "ok": true,
+    "severity": "info",
+    "detail": "W_CAPS=0x0026 as expected"
+  },
+  {
+    "check": "wrapper.word.W_RESERVED",
+    "ok": true,
+    "severity": "info",
+    "detail": "W_RESERVED=0x0027 as expected"
+  },
+  {
+    "check": "wrapper.word.W_SPEC_FIRST",
+    "ok": true,
+    "severity": "info",
+    "detail": "W_SPEC_FIRST=0x0c00 as expected"
+  },
+  {
+    "check": "wrapper.word.W_SPEC_LAST",
+    "ok": true,
+    "severity": "info",
+    "detail": "W_SPEC_LAST=0x0dff as expected"
+  },
+  {
+    "check": "core.header_params",
+    "ok": true,
+    "severity": "info",
+    "detail": "parsed 19 audio_dsp_core parameters"
+  },
+  {
+    "check": "wrapper.core_instance",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core connected ports: 40"
+  },
+  {
+    "check": "wrapper.conn.s_axis_TDATA",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.s_axis_TDATA connected"
+  },
+  {
+    "check": "wrapper.conn.s_axis_TVALID",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.s_axis_TVALID connected"
+  },
+  {
+    "check": "wrapper.conn.s_axis_TREADY",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.s_axis_TREADY connected"
+  },
+  {
+    "check": "wrapper.conn.m_axis_TDATA",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.m_axis_TDATA connected"
+  },
+  {
+    "check": "wrapper.conn.m_axis_TVALID",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.m_axis_TVALID connected"
+  },
+  {
+    "check": "wrapper.conn.m_axis_TREADY",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.m_axis_TREADY connected"
+  },
+  {
+    "check": "wrapper.conn.m_spec_TDATA",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.m_spec_TDATA connected"
+  },
+  {
+    "check": "wrapper.conn.m_spec_TVALID",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.m_spec_TVALID connected"
+  },
+  {
+    "check": "wrapper.conn.m_spec_TREADY",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.m_spec_TREADY connected"
+  },
+  {
+    "check": "wrapper.conn.cfg_ctrl",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.cfg_ctrl connected"
+  },
+  {
+    "check": "wrapper.conn.cfg_noise_learn",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.cfg_noise_learn connected"
+  },
+  {
+    "check": "wrapper.conn.cfg_strength",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.cfg_strength connected"
+  },
+  {
+    "check": "wrapper.conn.cfg_coef_s0",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.cfg_coef_s0 connected"
+  },
+  {
+    "check": "wrapper.conn.cfg_coef_s1",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.cfg_coef_s1 connected"
+  },
+  {
+    "check": "wrapper.conn.cfg_coef_s2",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.cfg_coef_s2 connected"
+  },
+  {
+    "check": "wrapper.conn.cfg_coef_s3",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.cfg_coef_s3 connected"
+  },
+  {
+    "check": "wrapper.conn.cfg_coef_s4",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.cfg_coef_s4 connected"
+  },
+  {
+    "check": "wrapper.conn.cfg_coef_s5",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.cfg_coef_s5 connected"
+  },
+  {
+    "check": "wrapper.conn.cfg_soft_reset",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.cfg_soft_reset connected"
+  },
+  {
+    "check": "wrapper.conn.cfg_hop_valid",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.cfg_hop_valid connected"
+  },
+  {
+    "check": "wrapper.conn.stat_noise_ready",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.stat_noise_ready connected"
+  },
+  {
+    "check": "wrapper.conn.stat_noise_learning",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.stat_noise_learning connected"
+  },
+  {
+    "check": "wrapper.conn.stat_learn_progress",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.stat_learn_progress connected"
+  },
+  {
+    "check": "wrapper.conn.stat_spectrum_seq",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.stat_spectrum_seq connected"
+  },
+  {
+    "check": "wrapper.conn.stat_error_sticky",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.stat_error_sticky connected"
+  },
+  {
+    "check": "wrapper.conn.ap_clk",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.ap_clk connected"
+  },
+  {
+    "check": "wrapper.conn.ap_rst_n",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.ap_rst_n connected"
+  },
+  {
+    "check": "wrapper.conn.ap_start",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.ap_start connected"
+  },
+  {
+    "check": "wrapper.conn.ap_done",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.ap_done connected"
+  },
+  {
+    "check": "wrapper.conn.ap_idle",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.ap_idle connected"
+  },
+  {
+    "check": "wrapper.conn.ap_ready",
+    "ok": true,
+    "severity": "info",
+    "detail": "u_core.ap_ready connected"
+  },
+  {
+    "check": "wrapper.core_fsm",
+    "ok": true,
+    "severity": "info",
+    "detail": "wrapper implements ap_ctrl_hs launch FSM (CS_IDLE/CS_LAUNCH/CS_RUN)"
+  },
+  {
+    "check": "wrapper.soft_reset_spec_drain",
+    "ok": true,
+    "severity": "info",
+    "detail": "m_spec stream drained during soft-reset discard"
+  },
+  {
+    "check": "wrapper.input_hop_buffer",
+    "ok": true,
+    "severity": "info",
+    "detail": "128-frame input hop buffer with full/empty handshake present"
+  },
+  {
+    "check": "wrapper.hop_launch_on_full",
+    "ok": true,
+    "severity": "info",
+    "detail": "core hop call launched only when a full hop is buffered"
+  },
+  {
+    "check": "wrapper.hop_beat_cap",
+    "ok": true,
+    "severity": "info",
+    "detail": "per-call s_axis beat counter caps each hop at 128 beats"
+  },
+  {
+    "check": "wrapper.spectrum_coherent_scan",
+    "ok": true,
+    "severity": "info",
+    "detail": "double-buffer publication deferred across a 512-word read scan"
+  },
+  {
+    "check": "wrapper.write_through_learning",
+    "ok": true,
+    "severity": "info",
+    "detail": "CTRL[5]/STATUS[2] write-through and immediate progress=0 on new learning present"
+  },
+  {
+    "check": "wrapper.ctrl_wr_autoclear_guard",
+    "ok": true,
+    "severity": "info",
+    "detail": "learning auto-clear gated off on a same-cycle CTRL write"
+  },
+  {
+    "check": "wrapper.core_axis_valid_gated",
+    "ok": true,
+    "severity": "info",
+    "detail": "core_s_axis_TVALID gated to an active CS_RUN hop call (both normal and discard)"
+  },
+  {
+    "check": "driver.RegID",
+    "ok": true,
+    "severity": "info",
+    "detail": "RegID=0x0000"
+  },
+  {
+    "check": "driver.RegVersion",
+    "ok": true,
+    "severity": "info",
+    "detail": "RegVersion=0x0004"
+  },
+  {
+    "check": "driver.RegCtrl",
+    "ok": true,
+    "severity": "info",
+    "detail": "RegCtrl=0x0008"
+  },
+  {
+    "check": "driver.RegStatus",
+    "ok": true,
+    "severity": "info",
+    "detail": "RegStatus=0x000c"
+  },
+  {
+    "check": "driver.RegDenoiseStrength",
+    "ok": true,
+    "severity": "info",
+    "detail": "RegDenoiseStrength=0x0010"
+  },
+  {
+    "check": "driver.RegBlockFrames",
+    "ok": true,
+    "severity": "info",
+    "detail": "RegBlockFrames=0x0014"
+  },
+  {
+    "check": "driver.RegNoiseLearnProgress",
+    "ok": true,
+    "severity": "info",
+    "detail": "RegNoiseLearnProgress=0x0018"
+  },
+  {
+    "check": "driver.RegSpectrumSeq",
+    "ok": true,
+    "severity": "info",
+    "detail": "RegSpectrumSeq=0x001c"
+  },
+  {
+    "check": "driver.RegBiquadCoef",
+    "ok": true,
+    "severity": "info",
+    "detail": "RegBiquadCoef=0x0020"
+  },
+  {
+    "check": "driver.RegCapabilities",
+    "ok": true,
+    "severity": "info",
+    "detail": "RegCapabilities=0x0098"
+  },
+  {
+    "check": "driver.RegDMAStatus",
+    "ok": true,
+    "severity": "info",
+    "detail": "RegDMAStatus=0x009c"
+  },
+  {
+    "check": "driver.RegSpectrum",
+    "ok": true,
+    "severity": "info",
+    "detail": "RegSpectrum=0x3000"
+  },
+  {
+    "check": "driver.ID",
+    "ok": true,
+    "severity": "info",
+    "detail": "ExpectedID 0x48574453 present"
+  },
+  {
+    "check": "driver.VERSION",
+    "ok": true,
+    "severity": "info",
+    "detail": "ExpectedVERSION 0x00010000 present"
+  },
+  {
+    "check": "driver.reserved_009c_unused",
+    "ok": true,
+    "severity": "info",
+    "detail": "RegDMAStatus (0x009C reserved) never accessed by driver"
+  },
+  {
+    "check": "driver.output_formula",
+    "ok": true,
+    "severity": "info",
+    "detail": "OutputFramesAvailable matches 128*max(0,floor(N/128)-3)"
+  },
+  {
+    "check": "vectors.files",
+    "ok": true,
+    "severity": "info",
+    "detail": "8 vectors present"
+  },
+  {
+    "check": "vector.biquad_chain.ctrl_bits",
+    "ok": true,
+    "severity": "info",
+    "detail": "ctrl=0x11 uses only contracted CTRL[5:0]"
+  },
+  {
+    "check": "vector.biquad_chain.caps_bit6",
+    "ok": true,
+    "severity": "info",
+    "detail": "CTRL[6] (ASR tap) not requested"
+  },
+  {
+    "check": "vector.biquad_chain.coef_format",
+    "ok": true,
+    "severity": "info",
+    "detail": "30 coefs are sign-extended 28-bit Q5.23 payloads"
+  },
+  {
+    "check": "vector.biquad_chain.identity_coefs",
+    "ok": true,
+    "severity": "info",
+    "detail": "biquad enabled; active coefs non-identity by design"
+  },
+  {
+    "check": "vector.bypass.ctrl_bits",
+    "ok": true,
+    "severity": "info",
+    "detail": "ctrl=0x01 uses only contracted CTRL[5:0]"
+  },
+  {
+    "check": "vector.bypass.caps_bit6",
+    "ok": true,
+    "severity": "info",
+    "detail": "CTRL[6] (ASR tap) not requested"
+  },
+  {
+    "check": "vector.bypass.identity_coefs",
+    "ok": true,
+    "severity": "info",
+    "detail": "reset coefficients are Q5.23 identity (b0=0x00800000)"
+  },
+  {
+    "check": "vector.noise_learn_denoise.ctrl_bits",
+    "ok": true,
+    "severity": "info",
+    "detail": "ctrl=0x25 uses only contracted CTRL[5:0]"
+  },
+  {
+    "check": "vector.noise_learn_denoise.caps_bit6",
+    "ok": true,
+    "severity": "info",
+    "detail": "CTRL[6] (ASR tap) not requested"
+  },
+  {
+    "check": "vector.noise_learn_denoise.identity_coefs",
+    "ok": true,
+    "severity": "info",
+    "detail": "reset coefficients are Q5.23 identity (b0=0x00800000)"
+  },
+  {
+    "check": "vector.silence.ctrl_bits",
+    "ok": true,
+    "severity": "info",
+    "detail": "ctrl=0x1f uses only contracted CTRL[5:0]"
+  },
+  {
+    "check": "vector.silence.caps_bit6",
+    "ok": true,
+    "severity": "info",
+    "detail": "CTRL[6] (ASR tap) not requested"
+  },
+  {
+    "check": "vector.silence.coef_format",
+    "ok": true,
+    "severity": "info",
+    "detail": "30 coefs are sign-extended 28-bit Q5.23 payloads"
+  },
+  {
+    "check": "vector.silence.identity_coefs",
+    "ok": true,
+    "severity": "info",
+    "detail": "biquad enabled; active coefs non-identity by design"
+  },
+  {
+    "check": "vector.spectrum.ctrl_bits",
+    "ok": true,
+    "severity": "info",
+    "detail": "ctrl=0x09 uses only contracted CTRL[5:0]"
+  },
+  {
+    "check": "vector.spectrum.caps_bit6",
+    "ok": true,
+    "severity": "info",
+    "detail": "CTRL[6] (ASR tap) not requested"
+  },
+  {
+    "check": "vector.spectrum.identity_coefs",
+    "ok": true,
+    "severity": "info",
+    "detail": "reset coefficients are Q5.23 identity (b0=0x00800000)"
+  },
+  {
+    "check": "vector.stream_chunks.ctrl_bits",
+    "ok": true,
+    "severity": "info",
+    "detail": "ctrl=0x13 uses only contracted CTRL[5:0]"
+  },
+  {
+    "check": "vector.stream_chunks.caps_bit6",
+    "ok": true,
+    "severity": "info",
+    "detail": "CTRL[6] (ASR tap) not requested"
+  },
+  {
+    "check": "vector.stream_chunks.coef_format",
+    "ok": true,
+    "severity": "info",
+    "detail": "30 coefs are sign-extended 28-bit Q5.23 payloads"
+  },
+  {
+    "check": "vector.stream_chunks.identity_coefs",
+    "ok": true,
+    "severity": "info",
+    "detail": "biquad enabled; active coefs non-identity by design"
+  },
+  {
+    "check": "vector.stream_chunks.chunks",
+    "ok": true,
+    "severity": "info",
+    "detail": "chunks sum 1408 == input frames 1408"
+  },
+  {
+    "check": "vector.vocal_colocated.ctrl_bits",
+    "ok": true,
+    "severity": "info",
+    "detail": "ctrl=0x03 uses only contracted CTRL[5:0]"
+  },
+  {
+    "check": "vector.vocal_colocated.caps_bit6",
+    "ok": true,
+    "severity": "info",
+    "detail": "CTRL[6] (ASR tap) not requested"
+  },
+  {
+    "check": "vector.vocal_colocated.identity_coefs",
+    "ok": true,
+    "severity": "info",
+    "detail": "reset coefficients are Q5.23 identity (b0=0x00800000)"
+  },
+  {
+    "check": "vector.vocal_mix.ctrl_bits",
+    "ok": true,
+    "severity": "info",
+    "detail": "ctrl=0x03 uses only contracted CTRL[5:0]"
+  },
+  {
+    "check": "vector.vocal_mix.caps_bit6",
+    "ok": true,
+    "severity": "info",
+    "detail": "CTRL[6] (ASR tap) not requested"
+  },
+  {
+    "check": "vector.vocal_mix.identity_coefs",
+    "ok": true,
+    "severity": "info",
+    "detail": "reset coefficients are Q5.23 identity (b0=0x00800000)"
+  },
+  {
+    "check": "docs.contract_identity_erratum",
+    "ok": false,
+    "severity": "warning",
+    "detail": "contract BIQUAD_COEF reset line says b0=0x00080000 (1<<19), but Q5.23 1.0 is 0x00800000 (1<<23); golden vectors and tools/hwdspmodel use 0x00800000"
+  },
+  {
+    "check": "docs.contract_erratum_note",
+    "ok": true,
+    "severity": "info",
+    "detail": "note: docs/hw-dsp.md and vectors use identity b0=0x00800000; wrapper uses 28'h0800000"
+  }
+]

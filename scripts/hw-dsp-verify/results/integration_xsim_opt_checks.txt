@@ -1,0 +1,9 @@
+CHECK integ.id PASS got=48574453
+CHECK integ.version PASS got=00010000
+CHECK integ.caps0 PASS got=00000000
+CHECK integ.reset_stream_gated PASS 
+INFO integration waited 43729 cycles, out_count=128
+CHECK integ.first_hop_emitted_128 PASS out=128
+CHECK integ.tlast_hop128 PASS err=0
+CHECK integ.bypass_hop0_bit_exact PASS mismatches=0
+SUMMARY checks=7 pass=7 fail=0
