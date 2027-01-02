@@ -54,7 +54,7 @@ func TestTranscribeChinese(t *testing.T) {
 		cap.record(r)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status": 0, "text": "你好世界", "language": "zh",
-			"window_start_ms": 1000, "window_end_ms": 4000,
+			"window_start_ms": 1000, "window_end_ms": 11000,
 		})
 	}))
 	defer srv.Close()
@@ -67,14 +67,14 @@ func TestTranscribeChinese(t *testing.T) {
 		t.Fatalf("client config wrong")
 	}
 	pcm := []byte{1, 2, 3, 4, 5, 6}
-	resp, err := cl.Transcribe(context.Background(), Request{StartMs: 1000, WindowMs: 3000, Rate: 48000, Channels: 1, PCM: pcm})
+	resp, err := cl.Transcribe(context.Background(), Request{StartMs: 1000, WindowMs: DefaultWindowMs, Rate: 48000, Channels: 1, PCM: pcm})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if resp.Status != 0 || resp.Text != "你好世界" || resp.Language != "zh" {
 		t.Fatalf("response = %+v", resp)
 	}
-	if resp.WindowStartMs != 1000 || resp.WindowEndMs != 4000 {
+	if resp.WindowStartMs != 1000 || resp.WindowEndMs != 11000 {
 		t.Fatalf("window = %d..%d", resp.WindowStartMs, resp.WindowEndMs)
 	}
 	method, path, query, body, headers, calls := cap.snapshot()
@@ -82,7 +82,7 @@ func TestTranscribeChinese(t *testing.T) {
 		t.Fatalf("request = %s %s calls=%d", method, path, calls)
 	}
 	wantQuery := map[string]string{
-		"start_ms": "1000", "window_ms": "3000", "rate": "48000",
+		"start_ms": "1000", "window_ms": "10000", "rate": "48000",
 		"channels": "1", "language": "zh",
 	}
 	for k, v := range wantQuery {
@@ -102,7 +102,7 @@ func TestTranscribeEnglishAutoStereo(t *testing.T) {
 	cap := &captured{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cap.record(r)
-		w.Write([]byte(`{"status":0,"text":"hello world","language":"en","window_start_ms":0,"window_end_ms":3000}`))
+		w.Write([]byte(`{"status":0,"text":"hello world","language":"en","window_start_ms":0,"window_end_ms":10000}`))
 	}))
 	defer srv.Close()
 
@@ -111,7 +111,8 @@ func TestTranscribeEnglishAutoStereo(t *testing.T) {
 		t.Fatal(err)
 	}
 	pcm := make([]byte, 32)
-	resp, err := cl.Transcribe(context.Background(), Request{StartMs: 0, WindowMs: 3000, Channels: 2, PCM: pcm})
+	// WindowMs left at zero -> client defaults to 10 s.
+	resp, err := cl.Transcribe(context.Background(), Request{StartMs: 0, Channels: 2, PCM: pcm})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestTranscribeEnglishAutoStereo(t *testing.T) {
 		t.Fatalf("response = %+v", resp)
 	}
 	_, _, query, body, _, _ := cap.snapshot()
-	if query["language"] != "auto" || query["channels"] != "2" || query["rate"] != "48000" {
+	if query["language"] != "auto" || query["channels"] != "2" || query["rate"] != "48000" || query["window_ms"] != "10000" {
 		t.Fatalf("query = %v", query)
 	}
 	if len(body) != len(pcm) {
@@ -218,9 +219,12 @@ func TestClientValidationAndUnconfigured(t *testing.T) {
 			t.Fatal("channels=3 accepted")
 		}
 	}
-	// Zero timeout falls back to 10 s default.
+	// Zero timeout falls back to 30 s default (10 s windows + beam search).
 	clDefault, _ := NewClient("http://127.0.0.1:1", "auto", 0)
-	if clDefault.Timeout() != DefaultTimeout {
-		t.Fatalf("default timeout = %v", clDefault.Timeout())
+	if clDefault.Timeout() != DefaultTimeout || DefaultTimeout != 30*time.Second {
+		t.Fatalf("default timeout = %v, want 30s", clDefault.Timeout())
+	}
+	if DefaultWindowMs != 10000 {
+		t.Fatalf("default window = %d, want 10000", DefaultWindowMs)
 	}
 }

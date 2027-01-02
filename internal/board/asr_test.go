@@ -85,24 +85,30 @@ func testFrameVals(f int) (int16, int16) {
 }
 
 func TestASRRawTapZhEnWindows(t *testing.T) {
+	if asrWindowFrames != 480000 || asrStepFrames != 96000 || asrWindowMs != 10000 {
+		t.Fatalf("window config = frames %d step %d ms %d, want 480000/96000/10000", asrWindowFrames, asrStepFrames, asrWindowMs)
+	}
 	srv, cap := newMockASR(t, func(n int, w http.ResponseWriter, r *http.Request) {
 		start := r.URL.Query().Get("start_ms")
 		w.Header().Set("Content-Type", "application/json")
 		if start == "0" {
 			json.NewEncoder(w).Encode(map[string]any{
 				"status": 0, "text": "你好世界", "language": "zh",
-				"window_start_ms": 0, "window_end_ms": 3000,
+				"window_start_ms": 0, "window_end_ms": 10000,
 			})
 		} else {
 			json.NewEncoder(w).Encode(map[string]any{
 				"status": 0, "text": "hello world", "language": "en",
-				"window_start_ms": 1000, "window_end_ms": 4000,
+				"window_start_ms": 2000, "window_end_ms": 12000,
 			})
 		}
 	})
 	e := newEnv(t, func(o *Options) {
-		o.ASR = newASRClient(t, srv.URL, "auto", 2*time.Second)
+		o.ASR = newASRClient(t, srv.URL, "auto", 30*time.Second)
 	})
+	if len(e.srv.asrTap) != 480000*2 {
+		t.Fatalf("asrTap len = %d, want 960000 int16 (10 s stereo)", len(e.srv.asrTap))
+	}
 	e.control(50, 1, protocol.CmdStart)
 	e.config(50, 2, protocol.Config{Version: 1, ASREnabled: true})
 	if ack := decodeAck(t, e.lastPacket(protocol.TypeAck)); ack.Status != 0 {
@@ -111,8 +117,9 @@ func TestASRRawTapZhEnWindows(t *testing.T) {
 	if got := e.pl.LEDs(); got != 0x05 {
 		t.Fatalf("LEDs = %04b, want stream+ASR 0101", got)
 	}
-	// 4 s = 800 blocks -> windows at 3 s (0..3000) and 4 s (1000..4000).
-	for b := range 800 {
+	// 12 s = 2400 blocks -> 10 s window at 10 s (0..10000) and next at
+	// 12 s with 2 s hop (2000..12000).
+	for b := range 2400 {
 		pcm := make([]int16, audioBlockSamples)
 		base := b * audioBlockFrames
 		for i := range audioBlockFrames {
@@ -122,7 +129,7 @@ func TestASRRawTapZhEnWindows(t *testing.T) {
 		}
 		e.audio(50, uint32(b), pcm)
 	}
-	results := e.waitPackets(protocol.TypeASRResult, 2, 3*time.Second)
+	results := e.waitPackets(protocol.TypeASRResult, 2, 5*time.Second)
 	if len(results) != 2 {
 		t.Fatalf("asr results = %d", len(results))
 	}
@@ -134,36 +141,36 @@ func TestASRRawTapZhEnWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r0.ResultSeq != 0 || r0.WindowStartMs != 0 || r0.WindowEndMs != 3000 || r0.Status != protocol.ASRStatusOK || r0.Flags&protocol.ASRFlagFinal == 0 {
+	if r0.ResultSeq != 0 || r0.WindowStartMs != 0 || r0.WindowEndMs != 10000 || r0.Status != protocol.ASRStatusOK || r0.Flags&protocol.ASRFlagFinal == 0 {
 		t.Fatalf("result0 = %+v", r0)
 	}
 	if r0.Text != "你好世界" || r0.TextLen != 12 || langString(r0.Language) != "zh" {
 		t.Fatalf("result0 text/lang: %q len=%d lang=%q", r0.Text, r0.TextLen, langString(r0.Language))
 	}
-	if r1.ResultSeq != 1 || r1.WindowStartMs != 1000 || r1.WindowEndMs != 4000 || r1.Text != "hello world" || langString(r1.Language) != "en" {
+	if r1.ResultSeq != 1 || r1.WindowStartMs != 2000 || r1.WindowEndMs != 12000 || r1.Text != "hello world" || langString(r1.Language) != "en" {
 		t.Fatalf("result1 = %+v lang=%q", r1, langString(r1.Language))
 	}
 	if results[0].hdr.Session != 50 || results[1].hdr.Session != 50 {
 		t.Fatalf("result session wrong")
 	}
 	// Audio streamed normally alongside ASR.
-	if got := len(e.packets(protocol.TypeAudioBoard2PC)); got != 800 {
-		t.Fatalf("tx audio packets = %d, want 800", got)
+	if got := len(e.packets(protocol.TypeAudioBoard2PC)); got != 2400 {
+		t.Fatalf("tx audio packets = %d, want 2400", got)
 	}
 
-	// Inspect captured HTTP requests: raw stereo tap = last 3 s of input.
+	// Inspect captured HTTP requests: raw stereo tap = last 10 s of input.
 	reqs := cap.snapshot()
 	if len(reqs) != 2 {
 		t.Fatalf("asr requests = %d", len(reqs))
 	}
-	for i, wantStart := range []int{0, 1000} {
+	for i, wantStart := range []int{0, 2000} {
 		rq := reqs[i]
 		if rq.method != http.MethodPost || rq.path != "/v1/transcribe" {
 			t.Fatalf("request %d = %s %s", i, rq.method, rq.path)
 		}
 		wantQ := map[string]string{
 			"start_ms":  itoa(wantStart),
-			"window_ms": "3000",
+			"window_ms": "10000",
 			"rate":      "48000",
 			"channels":  "2",
 			"language":  "auto",
@@ -173,11 +180,11 @@ func TestASRRawTapZhEnWindows(t *testing.T) {
 				t.Errorf("request %d query %s = %q, want %q", i, k, rq.query[k], v)
 			}
 		}
-		if rq.bodyLen != 144000*2*2 {
-			t.Fatalf("request %d body len = %d, want 576000", i, rq.bodyLen)
+		if rq.bodyLen != 480000*2*2 {
+			t.Fatalf("request %d body len = %d, want %d (10 s stereo S16LE)", i, rq.bodyLen, 480000*2*2)
 		}
 		wantFirstL, wantFirstR := testFrameVals(wantStart * 48)
-		wantLastL, wantLastR := testFrameVals(wantStart*48 + 144000 - 1)
+		wantLastL, wantLastR := testFrameVals(wantStart*48 + asrWindowFrames - 1)
 		if rq.firstL != wantFirstL || rq.firstR != wantFirstR {
 			t.Errorf("request %d first frame = (%d,%d), want (%d,%d)", i, rq.firstL, rq.firstR, wantFirstL, wantFirstR)
 		}
@@ -218,7 +225,7 @@ func TestASRErrorTimeoutRecoveryAndAudioContinues(t *testing.T) {
 		case 1:
 			w.Write([]byte(`{"status":1,"text":"","error":"model not loaded"}`))
 		case 2:
-			// Hang past the client's 80 ms timeout.
+			// Hang past the client's 200 ms timeout.
 			select {
 			case <-r.Context().Done():
 			case <-release:
@@ -228,7 +235,7 @@ func TestASRErrorTimeoutRecoveryAndAudioContinues(t *testing.T) {
 		}
 	})
 	e := newEnv(t, func(o *Options) {
-		o.ASR = newASRClient(t, srv.URL, "auto", 80*time.Millisecond)
+		o.ASR = newASRClient(t, srv.URL, "auto", 200*time.Millisecond)
 	})
 	e.control(60, 1, protocol.CmdStart)
 	e.config(60, 2, protocol.Config{Version: 1, ASREnabled: true})
@@ -242,34 +249,34 @@ func TestASRErrorTimeoutRecoveryAndAudioContinues(t *testing.T) {
 			seq++
 		}
 	}
-	// First window (3 s) -> service status error.
-	feed(600)
-	res := e.waitPackets(protocol.TypeASRResult, 1, 2*time.Second)
+	// First window (10 s = 2000 blocks) -> service status error.
+	feed(2000)
+	res := e.waitPackets(protocol.TypeASRResult, 1, 5*time.Second)
 	r, err := protocol.DecodeASR(res[0].payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.ResultSeq != 0 || r.Status != protocol.ASRStatusError || r.Text != "model not loaded" || r.WindowStartMs != 0 || r.WindowEndMs != 3000 {
+	if r.ResultSeq != 0 || r.Status != protocol.ASRStatusError || r.Text != "model not loaded" || r.WindowStartMs != 0 || r.WindowEndMs != 10000 {
 		t.Fatalf("error result = %+v", r)
 	}
 	if got := e.pl.LEDs(); got != 0x0D {
 		t.Fatalf("LEDs after ASR error = %04b, want stream+ASR+ATTN 1101", got)
 	}
 
-	// Second window -> timeout. Feed 10 more blocks while the request hangs:
-	// audio must keep flowing.
-	feed(200) // block 800 triggers request 2
+	// Second window (2 s hop = 400 blocks -> block 2400) -> timeout. Feed 10
+	// more blocks while the request hangs: audio must keep flowing.
+	feed(400) // block 2400 triggers request 2
 	feed(10)  // extra blocks while timeout pending
 	audioBefore := len(e.packets(protocol.TypeAudioBoard2PC))
-	if audioBefore != 810 {
-		t.Fatalf("audio packets during ASR timeout = %d, want 810", audioBefore)
+	if audioBefore != 2410 {
+		t.Fatalf("audio packets during ASR timeout = %d, want 2410", audioBefore)
 	}
-	res = e.waitPackets(protocol.TypeASRResult, 2, 2*time.Second)
+	res = e.waitPackets(protocol.TypeASRResult, 2, 5*time.Second)
 	r, err = protocol.DecodeASR(res[1].payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.ResultSeq != 1 || r.Status != protocol.ASRStatusError || r.WindowStartMs != 1000 || r.WindowEndMs != 4000 {
+	if r.ResultSeq != 1 || r.Status != protocol.ASRStatusError || r.WindowStartMs != 2000 || r.WindowEndMs != 12000 {
 		t.Fatalf("timeout result = %+v", r)
 	}
 	if r.Text == "" || !utf8.ValidString(r.Text) {
@@ -279,13 +286,13 @@ func TestASRErrorTimeoutRecoveryAndAudioContinues(t *testing.T) {
 		t.Fatalf("LEDs after ASR timeout = %04b, want 1101", got)
 	}
 	// Audio output continued through the timeout.
-	if len(e.packets(protocol.TypeAudioBoard2PC)) != 810 {
+	if len(e.packets(protocol.TypeAudioBoard2PC)) != 2410 {
 		t.Fatalf("audio packets changed during wait")
 	}
 
-	// Third window -> success clears attention.
-	feed(190) // total blocks = 1000 => trigger at window 2000..5000
-	res = e.waitPackets(protocol.TypeASRResult, 3, 2*time.Second)
+	// Third window (block 2800) -> success clears attention.
+	feed(390) // total blocks = 2800 => trigger at window 4000..14000
+	res = e.waitPackets(protocol.TypeASRResult, 3, 5*time.Second)
 	r, err = protocol.DecodeASR(res[2].payload)
 	if err != nil {
 		t.Fatal(err)
@@ -293,14 +300,14 @@ func TestASRErrorTimeoutRecoveryAndAudioContinues(t *testing.T) {
 	if r.ResultSeq != 2 || r.Status != protocol.ASRStatusOK || r.Text != "恢复成功" || langString(r.Language) != "zh" {
 		t.Fatalf("recovery result = %+v lang=%q", r, langString(r.Language))
 	}
-	if r.WindowStartMs != 2000 || r.WindowEndMs != 5000 {
-		t.Fatalf("recovery window = %d..%d, want 2000..5000", r.WindowStartMs, r.WindowEndMs)
+	if r.WindowStartMs != 4000 || r.WindowEndMs != 14000 {
+		t.Fatalf("recovery window = %d..%d, want 4000..14000", r.WindowStartMs, r.WindowEndMs)
 	}
 	if got := e.pl.LEDs(); got != 0x05 {
 		t.Fatalf("LEDs after ASR recovery = %04b, want 0101", got)
 	}
-	if got := len(e.packets(protocol.TypeAudioBoard2PC)); got != 1000 {
-		t.Fatalf("tx audio packets = %d, want 1000", got)
+	if got := len(e.packets(protocol.TypeAudioBoard2PC)); got != 2800 {
+		t.Fatalf("tx audio packets = %d, want 2800", got)
 	}
 }
 
@@ -360,9 +367,9 @@ func TestASRVocalSourceTapAndPlaybackIndependence(t *testing.T) {
 		return out
 	}
 
-	// Phase 1: vocal source for ASR, playback vocal OFF.
-	outPCM := feed(600)
-	res := e.waitPackets(protocol.TypeASRResult, 1, 3*time.Second)
+	// Phase 1: vocal source for ASR, playback vocal OFF. 10 s = 2000 blocks.
+	outPCM := feed(2000)
+	res := e.waitPackets(protocol.TypeASRResult, 1, 5*time.Second)
 	if len(res) != 1 {
 		t.Fatalf("result count = %d", len(res))
 	}
@@ -370,7 +377,7 @@ func TestASRVocalSourceTapAndPlaybackIndependence(t *testing.T) {
 	if len(reqs) != 1 {
 		t.Fatalf("requests = %d", len(reqs))
 	}
-	if reqs[0].query["channels"] != "1" || reqs[0].query["language"] != "zh" || reqs[0].bodyLen != 144000*2 {
+	if reqs[0].query["channels"] != "1" || reqs[0].query["language"] != "zh" || reqs[0].query["window_ms"] != "10000" || reqs[0].query["start_ms"] != "0" || reqs[0].bodyLen != 480000*2 {
 		t.Fatalf("vocal request query/body = %v len=%d", reqs[0].query, reqs[0].bodyLen)
 	}
 	body := decodeMonoBody(reqs[0].body)
@@ -416,18 +423,18 @@ func TestASRVocalSourceTapAndPlaybackIndependence(t *testing.T) {
 		t.Fatalf("vocal config ack = %+v", ack)
 	}
 	var outPCM2 []int16
-	for range 600 {
+	for range 2000 {
 		e.audio(70, seq, makeBlock(int(seq)*audioBlockFrames))
 		seq++
 	}
 	outPackets := e.packets(protocol.TypeAudioBoard2PC)
-	if len(outPackets) != 600 {
+	if len(outPackets) != 2000 {
 		t.Fatalf("phase2 audio packets = %d", len(outPackets))
 	}
 	for _, o := range outPackets {
 		outPCM2 = append(outPCM2, decodePCM(o.payload)...)
 	}
-	res2 := e.waitPackets(protocol.TypeASRResult, 1, 3*time.Second)
+	res2 := e.waitPackets(protocol.TypeASRResult, 1, 5*time.Second)
 	r2, err := protocol.DecodeASR(res2[0].payload)
 	if err != nil {
 		t.Fatal(err)
@@ -435,15 +442,15 @@ func TestASRVocalSourceTapAndPlaybackIndependence(t *testing.T) {
 	if r2.ResultSeq != 1 || r2.Status != protocol.ASRStatusOK {
 		t.Fatalf("phase2 result = %+v", r2)
 	}
-	if r2.WindowStartMs != 3000 || r2.WindowEndMs != 6000 {
-		t.Fatalf("phase2 window = %d..%d, want 3000..6000", r2.WindowStartMs, r2.WindowEndMs)
+	if r2.WindowStartMs != 10000 || r2.WindowEndMs != 20000 {
+		t.Fatalf("phase2 window = %d..%d, want 10000..20000", r2.WindowStartMs, r2.WindowEndMs)
 	}
 	reqs = cap.snapshot()
 	if len(reqs) != 2 {
 		t.Fatalf("requests after phase2 = %d", len(reqs))
 	}
-	if reqs[1].query["channels"] != "1" {
-		t.Fatalf("phase2 channels = %q", reqs[1].query["channels"])
+	if reqs[1].query["channels"] != "1" || reqs[1].query["window_ms"] != "10000" || reqs[1].query["start_ms"] != "10000" || reqs[1].bodyLen != 480000*2 {
+		t.Fatalf("phase2 request = %v len=%d", reqs[1].query, reqs[1].bodyLen)
 	}
 	body2 := decodeMonoBody(reqs[1].body)
 	seg2 := body2[len(body2)-24000:]
@@ -533,7 +540,8 @@ func TestASRDisabledGateNoRequests(t *testing.T) {
 		o.ASR = newASRClient(t, srv.URL, "auto", time.Second)
 	})
 	e.control(90, 1, protocol.CmdStart)
-	for b := range 600 {
+	// 10 s of audio: enough to trigger the first ASR window if it were enabled.
+	for b := range 2000 {
 		e.audio(90, uint32(b), make([]int16, audioBlockSamples))
 	}
 	// Trigger all periodic timers.
@@ -574,7 +582,7 @@ func TestASRResultStatusMappingDirect(t *testing.T) {
 	e.resetCaptured()
 	// Empty text -> status 2, language unknown fallback.
 	e.srv.mu.Lock()
-	e.srv.deliverASRResultLocked(0, 3000, asr.Response{Status: 0, Text: "", Language: "fr"}, nil)
+	e.srv.deliverASRResultLocked(0, 10000, asr.Response{Status: 0, Text: "", Language: "fr"}, nil)
 	e.srv.mu.Unlock()
 	r := decodeASR(t, e.lastPacket(protocol.TypeASRResult))
 	if r.Status != protocol.ASRStatusEmpty || r.Text != "" || langString(r.Language) != "unknown" || r.ResultSeq != 0 || r.Flags&protocol.ASRFlagFinal == 0 {
@@ -585,7 +593,7 @@ func TestASRResultStatusMappingDirect(t *testing.T) {
 	}
 	// Service status non-zero with error message fallback -> status 1, ATTN.
 	e.srv.mu.Lock()
-	e.srv.deliverASRResultLocked(1000, 4000, asr.Response{Status: 2, Error: "bad audio", Language: "zh"}, nil)
+	e.srv.deliverASRResultLocked(2000, 12000, asr.Response{Status: 2, Error: "bad audio", Language: "zh"}, nil)
 	e.srv.mu.Unlock()
 	r = decodeASR(t, e.lastPacket(protocol.TypeASRResult))
 	if r.Status != protocol.ASRStatusError || r.Text != "bad audio" || langString(r.Language) != "zh" || r.ResultSeq != 1 {
@@ -596,7 +604,7 @@ func TestASRResultStatusMappingDirect(t *testing.T) {
 	}
 	// Next success clears attention and normalizes language case.
 	e.srv.mu.Lock()
-	e.srv.deliverASRResultLocked(2000, 5000, asr.Response{Status: 0, Text: "hello", Language: "EN-US"}, nil)
+	e.srv.deliverASRResultLocked(4000, 14000, asr.Response{Status: 0, Text: "hello", Language: "EN-US"}, nil)
 	e.srv.mu.Unlock()
 	r = decodeASR(t, e.lastPacket(protocol.TypeASRResult))
 	if r.Status != protocol.ASRStatusOK || r.Text != "hello" || langString(r.Language) != "en" || r.ResultSeq != 2 {
@@ -627,10 +635,10 @@ func TestASRResultLongChineseTruncatedEndToEnd(t *testing.T) {
 	})
 	e.control(80, 1, protocol.CmdStart)
 	e.config(80, 2, protocol.Config{Version: 1, ASREnabled: true})
-	for b := range 600 {
+	for b := range 2000 {
 		e.audio(80, uint32(b), make([]int16, audioBlockSamples))
 	}
-	res := e.waitPackets(protocol.TypeASRResult, 1, 3*time.Second)
+	res := e.waitPackets(protocol.TypeASRResult, 1, 5*time.Second)
 	r, err := protocol.DecodeASR(res[0].payload)
 	if err != nil {
 		t.Fatal(err)

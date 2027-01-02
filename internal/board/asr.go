@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	asrWindowFrames = 144000 // 3 s at 48 kHz
-	asrStepFrames   = 48000  // 1 s at 48 kHz
-	asrWindowMs     = 3000
+	asrWindowFrames = 480000 // 10 s at 48 kHz
+	asrStepFrames   = 96000  // 2 s at 48 kHz
+	asrWindowMs     = 10000
 	asrFramesPerMs  = 48 // 48000 / 1000
 )
 
@@ -51,7 +51,7 @@ func (s *Server) resetASRVocalPathLocked() {
 }
 
 // appendASRTapLocked appends one 240-frame block to the ASR tap ring and
-// triggers a 3 s window request every 1 s once 3 s has been buffered.
+// triggers a 10 s window request every 2 s once 10 s has been buffered.
 //   - raw (stereo): raw is interleaved 240-frame int16 input, mono is nil.
 //   - vocal (mono): mono is 240 int16 samples, raw is nil.
 func (s *Server) appendASRTapLocked(raw []int16, mono []int16) {
@@ -96,7 +96,7 @@ func (s *Server) appendASRTapLocked(raw []int16, mono []int16) {
 	}
 }
 
-// snapshotASRWindowLocked copies the full 3 s ring into S16LE bytes in
+// snapshotASRWindowLocked copies the full 10 s ring into S16LE bytes in
 // chronological order.
 func (s *Server) snapshotASRWindowLocked() []byte {
 	ch := s.asrChannels
