@@ -45,7 +45,8 @@ export function ConfigBar({ page }: { page: PageId }) {
       !draft.vocal &&
       !draft.denoise &&
       !draft.asr &&
-      !draft.asrVocalSource;
+      !draft.asrVocalSource &&
+      !draft.hwAccel;
     text = isBypass
       ? "当前为默认旁路配置"
       : `预设“${presetName}”已保存，开始播放时生效`;

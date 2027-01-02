@@ -22,8 +22,9 @@
 - ASR 模型可选并持久化：`large-v3`（默认）、`large-v3-turbo`、`medium`、`small`、`base`、`tiny`；切换模型会选择重启客户端托管的 ASR 服务。
 - 本机 ASR 服务一键管理：`ASR 设置` 中选择 `asr/` 文件夹（保存到 `settings.json` 的 `asrDir`，不写死路径），自动启动/停止 `uv run --project <asr-dir> --frozen [--extra gpu] python <asr-dir>/server.py --model <model> --host 0.0.0.0 --port 8765`，显示状态并轮询 `/health`。
 - ASR 可选：ASR 服务不可用不会阻塞 EQ/滤波、人声提取、降噪、频谱、播放或配置应用；只在 ASR 卡片显示非阻塞提示。
+- **FPGA 硬件加速（板端 DSP）**：在“均衡与滤波”页开启后，CONFIG 携带 `FlagHWAccel`（flags bit4），板端优先用 PL 硬件 DSP 处理全部音频 DSP；关闭、硬件不可用或运行异常时板端自动回退 CPU DSP，不阻塞播放与配置。状态来自 STATUS `FlagHWReady`（bit8）/`FlagHWActive`（bit9）：`HW 就绪`、`HW 加速中`、或请求但未就绪时的 `CPU 回退（硬件未就绪）`；旧板端忽略该位、缺省按 CPU 回退显示。本地模式无板端 PL，开关禁用且不发送该标志；默认关闭（保持原 CPU 行为）。
 - 识别窗口：本地模式和板卡模式均为 **10 s 窗口 / 2 s 步进**（8 s 重叠），中英文（`auto`/`zh`/`en`）；重叠窗口字幕在客户端做合并去重，避免重复刷屏。
-- 持久化：模式、地址、ASR 目录/模型/语言、DSP 配置和上次文件路径保存在 `os.UserConfigDir()/audio-link/settings.json`；主题、侧边栏宽度、当前页面保存在 `localStorage`；刷新/重启恢复配置但不自动播放。
+- 持久化：模式、地址、ASR 目录/模型/语言、DSP 配置（含 `config.hwAccel`）和上次文件路径保存在 `os.UserConfigDir()/audio-link/settings.json`；主题、侧边栏宽度、当前页面保存在 `localStorage`；刷新/重启恢复配置但不自动播放。
 
 ### 板端 `audio-noded`（Go，Linux/ARM）
 

@@ -55,6 +55,14 @@ direct cable `http://192.168.7.1:8765`) in the board's `--asr-url`.
 3. Apply filter/EQ preset or custom stages, vocal extraction, denoise (learn
    noise while playing), spectrum; ASR can be toggled independently and does not
    block other features if unavailable.
+   **均衡与滤波 → FPGA 硬件加速（板端 DSP）** sets CONFIG `FlagHWAccel`
+   (bit4) on the next Apply: the board tries PL acceleration for all audio DSP
+   and falls back to its CPU DSP when hardware is off/unavailable/fails; the
+   status line shows `HW 就绪` / `HW 加速中` / `CPU 回退（硬件未就绪）` from
+   STATUS `FlagHWReady` (bit8) / `FlagHWActive` (bit9). Older boards ignore
+   the flag and report no HW bits, which the client shows as CPU fallback.
+   Local mode has no board PL: the switch is disabled and the flag is never
+   sent.
 4. Optional “先过滤伴奏再识别” uses vocal/denoise output for ASR while playback
    keeps its own chain. ASR window is **10 s with 2 s hop** (30 s HTTP timeout).
 5. Settings persist across refresh/restart (no auto-play).

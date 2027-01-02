@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { Icon } from "../components/Icon";
+import { Switch } from "../components/Switch";
 import { applyPresetToDraft } from "../lib/config";
 import { MAX_STAGES, STAGE_TYPES, type ConfigView, type StageView } from "../lib/types";
+import { hwAccelStatus } from "../lib/mode";
 import { useAudio } from "../state/AudioContext";
 
 const DEFAULT_STAGE: StageView = {
@@ -207,6 +209,7 @@ export function EqualizerPage() {
   const stages = draft.stages ?? [];
   const activePreset = presets.find((p) => p.id === draft.preset);
   const local = state.mode === "local";
+  const hw = hwAccelStatus(state, draft.hwAccel);
 
   const mutate = (fn: (d: ConfigView) => ConfigView) => updateDraft(fn);
 
@@ -258,6 +261,61 @@ export function EqualizerPage() {
           ? "本地模式：48 kHz 双二阶滤波链在本机内置 DSP 中运行，最多 6 级，可任意组合低通、高通、带通、峰值 EQ 与高低架。修改先进入草稿，点击底部“应用配置”后立即生效。"
           : "板卡模式：板端 48 kHz 双二阶滤波链，最多 6 级，可任意组合低通、高通、带通、峰值 EQ 与高低架。所有修改先进入草稿，点击底部“应用配置”后作为一个 CONFIG 包发送并等待板端 ACK。"}
       </p>
+
+      <section className="card" aria-labelledby="card-hw-accel">
+        <div className="card-head">
+          <div className="card-head-main">
+            <h2 className="card-title" id="card-hw-accel">
+              FPGA 硬件加速（板端 DSP）
+            </h2>
+            <p className="card-desc">
+              启用 PL FPGA 硬件加速；关闭或硬件不可用时自动回退板端 CPU DSP。
+            </p>
+          </div>
+          <div className="card-head-side">
+            <span className={`badge badge-${hw.tone}`}>
+              <span className={`dot dot-${hw.tone}`} />
+              {hw.label}
+            </span>
+          </div>
+        </div>
+        <div className="card-body">
+          <div className="option-row">
+            <div className="option-text">
+              <span className="option-label">启用 PL FPGA 硬件加速</span>
+              <span className="option-desc">
+                {local
+                  ? "仅板卡模式可用：本地模式无板端 PL，始终由本机 CPU DSP 处理。"
+                  : "映射到 CONFIG FlagHWAccel。开启后板端优先使用 PL 硬件 DSP；硬件不可用或运行异常时板端自动回退 CPU DSP，不阻塞播放与配置。旧版板端固件会忽略该位，客户端按 CPU 回退显示。"}
+              </span>
+            </div>
+            <Switch
+              checked={draft.hwAccel}
+              disabled={local}
+              label="FPGA 硬件加速（板端 DSP）"
+              onChange={(next) => updateDraft((d) => ({ ...d, hwAccel: next }))}
+            />
+          </div>
+          <div className="status-line">
+            <span>{local ? "本地处理状态" : "板端状态"}</span>
+            <span className={`badge badge-${hw.tone}`}>{hw.label}</span>
+            <span className={`badge badge-${draft.hwAccel ? "accent" : "neutral"}`}>
+              {local ? "配置：本地不发送" : draft.hwAccel ? "配置：开启" : "配置：关闭"}
+            </span>
+            {state.config.hwAccel !== draft.hwAccel && (
+              <span className="badge badge-amber">有待应用的更改</span>
+            )}
+          </div>
+          {!local && draft.hwAccel && state.haveStatus && !state.statusFlags.hwActive && (
+            <div className="notice-line">
+              <Icon name="info" size={14} />
+              <span>
+                已请求 FPGA 硬件加速，但板端当前未在硬件中运行（未就绪或自动回退）：板端继续使用 CPU DSP，不影响播放。
+              </span>
+            </div>
+          )}
+        </div>
+      </section>
 
       <section className="card" aria-labelledby="card-presets">
         <div className="card-head">

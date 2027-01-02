@@ -83,6 +83,41 @@ func TestViewRoundTripASRFlags(t *testing.T) {
 	}
 }
 
+func TestViewRoundTripHWAccel(t *testing.T) {
+	// Default is off: existing CPU behavior is preserved.
+	def, err := DefaultView().ToProtocol(false)
+	if err != nil {
+		t.Fatalf("DefaultView.ToProtocol: %v", err)
+	}
+	if def.HWAccel || def.Flags()&protocol.FlagHWAccel != 0 {
+		t.Fatalf("default hw accel = %v flags=0x%02x", def.HWAccel, def.Flags())
+	}
+
+	v := ConfigView{Preset: "bypass", HWAccel: true}
+	cfg, err := v.ToProtocol(false)
+	if err != nil {
+		t.Fatalf("ToProtocol: %v", err)
+	}
+	if cfg.Flags() != protocol.FlagHWAccel || !cfg.HWAccel {
+		t.Fatalf("flags = 0x%02x hw=%v, want FlagHWAccel", cfg.Flags(), cfg.HWAccel)
+	}
+	payload, err := protocol.EncodeConfig(cfg)
+	if err != nil {
+		t.Fatalf("EncodeConfig: %v", err)
+	}
+	decoded, err := protocol.DecodeConfig(payload)
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	if !decoded.HWAccel {
+		t.Fatalf("decoded = %+v", decoded)
+	}
+	back := ViewFromProtocol(decoded, "bypass")
+	if !back.HWAccel {
+		t.Fatalf("view roundtrip = %+v", back)
+	}
+}
+
 func TestToProtocolValidation(t *testing.T) {
 	bad := []ConfigView{
 		{DenoiseStrength: 101},

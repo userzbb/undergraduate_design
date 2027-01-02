@@ -36,6 +36,7 @@ export function configsEqual(a: ConfigView, b: ConfigView): boolean {
     a.denoiseStrength === b.denoiseStrength &&
     a.asr === b.asr &&
     a.asrVocalSource === b.asrVocalSource &&
+    a.hwAccel === b.hwAccel &&
     stagesEqual(a.stages, b.stages)
   );
 }

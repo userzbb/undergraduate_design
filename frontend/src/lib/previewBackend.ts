@@ -57,6 +57,7 @@ function defaultPreviewConfig(): ConfigView {
     denoiseStrength: 0,
     asr: false,
     asrVocalSource: false,
+    hwAccel: false,
     stages: [],
   };
 }
@@ -77,6 +78,7 @@ function sanitizePreviewConfig(value: unknown): ConfigView {
   out.denoiseStrength = Math.round(clampNum(obj.denoiseStrength, 0, 100, 0));
   out.asr = obj.asr === true;
   out.asrVocalSource = obj.asrVocalSource === true;
+  out.hwAccel = obj.hwAccel === true;
   if (Array.isArray(obj.stages)) {
     for (const raw of obj.stages.slice(0, 6)) {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
@@ -253,6 +255,8 @@ export function createPreviewBackend(): Backend {
       denoiseActive: false,
       vocalActive: false,
       asrActive: false,
+      hwReady: false,
+      hwActive: false,
     },
     configSeq: 0,
     boardConfigSeq: 0,
@@ -320,6 +324,7 @@ export function createPreviewBackend(): Backend {
       denoiseStrength: 0,
       asr: false,
       asrVocalSource: false,
+      hwAccel: false,
       stages: [],
     },
     notice: "",
@@ -551,6 +556,11 @@ export function createPreviewBackend(): Backend {
     state.statusFlags.vocalActive = cfg.vocal && state.phase !== "idle";
     state.statusFlags.denoiseActive = cfg.denoise && state.statusFlags.noiseReady && active();
     state.statusFlags.asrActive = cfg.asr && state.statusFlags.asrReady && active();
+    // Board preview simulates hardware always being available when requested;
+    // local mode never uses board PL DSP.
+    const hwOn = state.mode === "board" && cfg.hwAccel;
+    state.statusFlags.hwReady = hwOn;
+    state.statusFlags.hwActive = hwOn && active();
     state.status.configSeq = state.configSeq;
     state.boardConfigSeq = state.configSeq;
     state.status.flags = 0;
@@ -775,6 +785,8 @@ export function createPreviewBackend(): Backend {
       state.bindAddr = mode === "local" ? "" : "0.0.0.0:9101";
       state.connected = false;
       if (mode === "board") state.statusFlags.asrReady = true;
+      state.statusFlags.hwReady = mode === "board" && state.config.hwAccel;
+      state.statusFlags.hwActive = false;
       previewHealth();
       state.notice =
         mode === "local"
@@ -809,6 +821,8 @@ export function createPreviewBackend(): Backend {
       state.asrService = { ...state.asrService, model: "large-v3" };
       state.config = defaultPreviewConfig();
       state.connected = false;
+      state.statusFlags.hwReady = false;
+      state.statusFlags.hwActive = false;
       previewHealth();
       state.notice = "已恢复默认设置";
       persistPreviewSettings();
@@ -972,6 +986,8 @@ export function createPreviewBackend(): Backend {
       state.statusFlags.streamActive = true;
       state.statusFlags.noiseReady = false;
       state.statusFlags.noiseLearning = false;
+      state.statusFlags.hwReady = state.mode === "board" && state.config.hwAccel;
+      state.statusFlags.hwActive = false;
       state.connected = true;
       state.paused = false;
       state.phase = "streaming";
@@ -1050,6 +1066,7 @@ export function createPreviewBackend(): Backend {
         state.statusFlags.denoiseActive = false;
         state.statusFlags.asrActive = false;
         state.statusFlags.noiseLearning = false;
+        state.statusFlags.hwActive = false;
         state.levels = { L: 0, R: 0, M: 0, S: 0 };
         state.configPending = false;
         state.playerStats.queued = 0;
