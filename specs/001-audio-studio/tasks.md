@@ -82,10 +82,10 @@
 ## Phase 8: US6 — FPGA 硬件加速 DSP（PL 后端 + AXI DMA，保留 CPU 回退）
 
 - [ ] T055 [US6] 规格与定点黄金模型：`docs/hw-dsp.md` + `specs/001-audio-studio/contracts/hw-dsp.md`（AXI-Lite 控制 0x40010000 + AXI DMA 0x40020000 + AXI4-Stream、寄存器/延迟 512/定点格式、协议 FlagHWAccel/HWReady/HWActive）+ Go 定点参考模型 + `hardware/sim/hwdsp/vectors/`（`hw-dsp-spec`）。
-- [ ] T056 [US6] PL RTL：`hardware/rtl/hw_dsp/audio_dsp_top.sv`（AXI4-Lite + AXI4-Stream；STFT 512/Hann/hop128、人声提取、降噪、6 段 biquad、频谱 1024 FFT、ISTFT/OLA）+ XSim 自检 `scripts/sim-hw-dsp.ps1` `TEST_PASS`（`hw-dsp-rtl`）。
+- [ ] T056 [US6] PL 硬件实现（Vitis HLS）：HLS C++ 算法核心（`ap_fixed`/`hls::stream`/`hls::task`；STFT 512/Hann/hop128、人声提取、降噪、6 段 biquad、频谱 1024 FFT、ISTFT/OLA）→ HLS csim 对齐 `hardware/sim/hwdsp/vectors/` → `vitis-run --mode hls`/`v++ --mode hls` csynth 导出 IP（可复现 Tcl 入库）+ 薄 SystemVerilog wrapper 做 AXI4-Lite/AXI4-Stream 契约适配；HLS csim/综合门禁（`hw-dsp-hls` / `hw-dsp-hls-ip`）。
 - [ ] T057 [US6] 板端软件：协议 FlagHWAccel/HWReady/HWActive、内核模块 `audio_dma`（`/dev/audio_dma`、recipe `inherit module`）、Go 硬件后端（AXI DMA 双缓冲、512 延迟对齐、配置/噪声学习/频谱映射、超时/溢出/ID 不符回退原 CPU DSP）+ fake-bus 测试（`hw-dsp-sw`）；原 `internal/dsp` CPU 实现保留。
-- [ ] T058 [US6] 客户端：Wails/React 增加“FPGA 硬件加速（板端 DSP）”开关（仅板卡模式）、持久化、CONFIG FlagHWAccel、STATUS HW 就绪/加速中/回退显示；typecheck/tests（`hw-dsp-client`）。
-- [ ] T059 [US6] BD/硬件门禁：`audio_bd.tcl` 加入 `audio_dsp @0x40010000` + AXI DMA @0x40020000 + PS7 `S_AXI_HP0` + 流连接；`rebuild.tcl` 纳入 RTL/IP；Vivado 2026.2 重建：XSim、综合/实现/bitstream、WNS≥0、无未约束内部端点；导出 XSA+报告（`hw-dsp-bd`，按 Ross skills：vivado-spec-generator/vivado-ipi-assembler/vivado-ip-configurator/vivado-simulate-rtl）。
+- [ ] T058 [US6] 客户端：系统→硬件加速页唯一总开关“启用板端硬件加速”（仅板卡模式、草稿应用配置）、持久化、CONFIG FlagHWAccel、STATUS FlagHWReady/FlagHWActive 状态短名与工作台只读徽标；typecheck/build（`hw-dsp-client`）。
+- [ ] T059 [US6] BD/硬件门禁：`audio_bd.tcl` 加入 `audio_dsp @0x40010000`（HLS 生成 IP + 薄 wrapper）+ AXI DMA @0x40020000 + PS7 `S_AXI_HP0` + 流连接；`rebuild.tcl` 纳入 HLS IP/薄 wrapper；Vivado 2026.2 重建：HLS IP 导出/PL 仿真门禁、综合/实现/bitstream、WNS≥0、无未约束内部端点；导出 XSA+报告（`hw-dsp-hls-bd`，按 Ross skills：vivado-spec-generator/vivado-ipi-assembler/vivado-ip-configurator/vivado-simulate-rtl）。
 - [ ] T060 [US6] XSA→SDT→机器配置：按 `esw-xsa-to-sdt`/`esw-gen-machine-conf` 重跑阶段 2→3（PS7 启用 HP 端口后必须重生成 SDT/machine），生成的 DTS 含 PHY 节点与 HP 配置。
 - [ ] T061 [US6] 层/镜像重建：`meta-audio` 增加 `audio-dma` 内核模块 recipe 并装进镜像；EDF 构建 `.wic.xz` + `BOOT.BIN` + `SHA256SUMS`（`esw-yocto-build`，不写死路径/run ID）。
 - [ ] T062 [US6] 上板门禁：烧 SD；`/dev/audio_dma` 存在、`0x40010000` 读 ID=0x48574453/VERSION、`0x40020000` DMA 可配置；开硬件加速播放/UDP 流，STATUS HWReady/HWActive=1；断硬件/关开关回退 CPU 仍可播；记录镜像/BOOT.BIN 哈希与串口证据。
@@ -98,4 +98,4 @@
 2. US3 ASR service + board/local integration done; T039 real-song test pending.
 3. US4 PL done; T045–T047 image build/board verification are the main remaining deliverable.
 4. US5 CI client is green; final release remains pending.
-5. US6 硬件加速（T055–T064）：改动 PL/BD/PS7（S_AXI_HP0）与协议/镜像，必须重走阶段 1→2→3→5→6→7→8；CPU `internal/dsp` 保留为回退。依赖顺序：T055 契约/模型 → T056 RTL（可并行 T057/T058）→ T059 BD/综合 → T060 SDT/machine → T061 镜像 → T062/T063 上板 → T064 CI/Release。
+5. US6 硬件加速（T055–T064）：改动 PL/BD/PS7（S_AXI_HP0）与协议/镜像，必须重走阶段 1→2→3→5→6→7→8；CPU `internal/dsp` 保留为回退。依赖顺序：T055 契约/模型 → T056 Vitis HLS C++ 核心/IP 导出 + 薄 wrapper（可并行 T057/T058）→ T059 BD/综合 → T060 SDT/machine → T061 镜像 → T062/T063 上板 → T064 CI/Release。

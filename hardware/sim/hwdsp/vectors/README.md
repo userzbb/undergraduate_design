@@ -2,8 +2,9 @@
 
 Deterministic fixed-point vectors for the AXI4-Stream + AXI DMA DSP
 accelerator. Expected outputs are **bit-exact** for the fixed-point reference
-model in `tools/hwdspmodel`; RTL must match frame-for-frame and spectrum-word-for-
-spectrum-word (no tolerance is applied to the fixed path). The float64 model
+model in `tools/hwdspmodel`; the PL implementation (Vitis HLS C++ generated IP)
+must match frame-for-frame and spectrum-word-for-spectrum-word (no tolerance is
+applied to the fixed path). The float64 model
 (`tools/hwdspmodel/floatref.go`) is only a fidelity reference: fixed-vs-float
 SNR is ≥ 70 dB on all paths (bypass 89.5, vocal 78.4, co-located 70.5, biquad
 chain 73.8, denoise 71.4 dB); S16 output differences are ≤ 5 LSB.
@@ -61,8 +62,8 @@ Sections:
   low 16 bits of the `SPECTRUM` register words at `0x3000 + 4k` after the run
   (last completed snapshot).
 
-`input: lcg SEED AMP N` generator (identical in Go `hwdspmodel.LCGInput` and RTL
-testbench):
+`input: lcg SEED AMP N` generator (identical in Go `hwdspmodel.LCGInput` and the
+PL implementation/testbench):
 
 ```
 state = SEED (uint32)
@@ -102,9 +103,10 @@ for each frame: L then R:
   output frames 47616..48639 (the stored window). At the end of the run
   `STATUS[1]` (`noise_ready`) must be 1, `STATUS[2]` 0, `NOISE_LEARN_PROGRESS`
   must read 375 and `CTRL[5]` must have auto-cleared.
-- `stream_chunks.vec` lists the chunk boundaries the model was fed; in RTL the
-  same input stream with any `tvalid`/`tready` pattern (including backpressure)
-  must produce the same output. `s_axis_tlast` is ignored by the core.
+- `stream_chunks.vec` lists the chunk boundaries the model was fed; in the PL
+  implementation the same input stream with any `tvalid`/`tready` pattern
+  (including backpressure) must produce the same output. `s_axis_tlast` is
+  ignored by the core.
 
 ## Per-vector configuration notes
 
@@ -137,4 +139,5 @@ go test ./tools/hwdspmodel -run TestVectors -update
 The model uses only integer arithmetic and checked-in lookup tables
 (`tools/hwdspmodel/tables.go`), so vectors are reproducible across platforms.
 `TestTablesMatchFormulas` verifies the tables against the formulas in
-`docs/hw-dsp.md`; RTL ROMs must use the same values.
+`docs/hw-dsp.md`; PL implementation ROMs/lookup tables (HLS C++ arrays/const
+tables) must use the same values.

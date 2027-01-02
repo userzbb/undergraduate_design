@@ -1,11 +1,12 @@
 # Contract: HW DSP Accelerator `audio_dsp_top` (AXI4-Stream + AXI DMA, v1.0)
 
 **Feature**: `001-audio-studio` | **Date**: 2027-01-02 | **Status**: final (supersedes draft v0.3)
-**Owner**: `hw-dsp-spec` | **Consumers**: `hw-dsp-rtl`, `hw-dsp-sw`, `hw-dsp-client`, `hw-dsp-bd`
+**Owner**: `hw-dsp-spec` | **Consumers**: `hw-dsp-hls`, `hw-dsp-hls-ip`, `hw-dsp-sw`, `hw-dsp-client`, `hw-dsp-bd`
 
 Normative contract for the PL audio DSP accelerator. The reference model
 `tools/hwdspmodel` and the golden vectors `hardware/sim/hwdsp/vectors/*.vec` are
-part of this contract: RTL must reproduce the vector outputs bit-exactly.
+part of this contract: the PL implementation (Vitis HLS generated IP + thin
+wrapper) must reproduce the vector outputs bit-exactly.
 Board facts: AX7Z020 non-B (AC7Z020, `xc7z020clg400-2`), FCLK0 100 MHz (§ax7z020).
 
 ## 1. Architecture
@@ -23,9 +24,11 @@ s_axis (32-bit frames) -> audio_dsp_top -> m_axis (32-bit frames)
                    AXI DMA master -> PS S_AXI_HP0 -> DDR
 ```
 
-Top module `audio_dsp_top` (SystemVerilog), one clock `s_axi_aclk` = FCLK_CLK0
-100 MHz (same clock for all AXI/AXIS interfaces; AXI DMA data/stream clocks
-also 100 MHz), active-low reset `s_axi_aresetn` from the shared `proc_sys_reset`.
+Top `audio_dsp_top` is a Vitis HLS C++ generated IP (algorithm core) plus a thin
+SystemVerilog wrapper that adapts the AXI4-Lite/AXI4-Stream contract; one clock
+`s_axi_aclk` = FCLK_CLK0 100 MHz (same clock for all AXI/AXIS interfaces; AXI
+DMA data/stream clocks also 100 MHz), active-low reset `s_axi_aresetn` from
+the shared `proc_sys_reset`.
 
 Ports:
 
@@ -117,7 +120,7 @@ write to CTRL the merged 32-bit value is applied).
 | `0x0008` | CTRL | RW | `0x00000000` | see below |
 | `0x000C` | STATUS | RO | `0x00000000` | see below |
 | `0x0010` | DENOISE_STRENGTH | RW | `0` | unsigned Q15 `0..32768` = alpha `0.0..1.0`; writes above 32768 clamp to 32768 |
-| `0x0014` | BLOCK_FRAMES | RW | `240` | software DMA chunk hint, informational; writes clamp to `1..240`; not used by RTL datapath |
+| `0x0014` | BLOCK_FRAMES | RW | `240` | software DMA chunk hint, informational; writes clamp to `1..240`; not used by PL datapath |
 | `0x0018` | NOISE_LEARN_PROGRESS | RO | `0` | frames accumulated in current/last learning session, `0..375`; holds 375 after completion; frozen on abort; cleared by new learning start or soft reset |
 | `0x001C` | SPECTRUM_SEQ | RO | `0` | increments on each spectrum snapshot (mod 2^32); cleared by soft reset |
 | `0x0020..0x0097` | BIQUAD_COEF | RW | identity | 6 stages x 5 coefs; stage `s` coef `c` at `0x0020 + (s*5 + c)*4`, order `b0,b1,b2,a1,a2`; signed Q5.23 in bits `[27:0]` (sign-extended; upper 4 bits ignored). Reset: `b0=0x00080000` (1.0), all others 0 |
@@ -150,7 +153,7 @@ write to CTRL the merged 32-bit value is applied).
 | 4 | input_ready | live `s_axis_tready` (0 when disabled or backpressured) |
 | 5 | asr_tap_ready | optional; 1 when ASR tap stream is active, 0 if not implemented |
 | 15:6 | reserved | 0 |
-| 31:16 | debug | RTL-defined debug state, 0 if unused; software ignores |
+| 31:16 | debug | PL-defined debug state, 0 if unused; software ignores |
 
 ## 5. Fixed-point formats (normative; matches `tools/hwdspmodel` bit-exactly)
 
@@ -447,12 +450,13 @@ contract references them, do not change bits:
   descriptions in `hardware/sim/hwdsp/vectors/README.md`):
   `silence`, `bypass`, `vocal_mix`, `vocal_colocated`, `biquad_chain`,
   `spectrum`, `noise_learn_denoise`, `stream_chunks`.
-- RTL testbench (`hardware/sim/hwdsp/`): drive AXI4-Lite config, stream input
-  frames on `s_axis` (respecting `tready`), capture `m_axis` (respecting
-  `tvalid`) and compare every output frame of the vector window bit-exactly,
-  plus `SPECTRUM_SEQ` and the 512 spectrum bins after the snapshot for the
-  `spectrum` vector. Pass criterion: zero frame mismatches, exact spectrum
-  words, `STATUS` bits (`noise_ready`, progress 375 for the noise vector).
+- PL verification (`hardware/sim/hwdsp/`): HLS csim and/or the PL testbench
+  drive AXI4-Lite config, stream input frames on `s_axis` (respecting
+  `tready`), capture `m_axis` (respecting `tvalid`) and compare every output
+  frame of the vector window bit-exactly, plus `SPECTRUM_SEQ` and the 512
+  spectrum bins after the snapshot for the `spectrum` vector. Pass criterion:
+  zero frame mismatches, exact spectrum words, `STATUS` bits (`noise_ready`,
+  progress 375 for the noise vector).
 - Software unit tests use a fake bus/DMA (no `/dev/mem`, no `/dev/audio_dma`).
   The software driver package `internal/hwdsp` owns register/bus/DMA mapping;
   the reference package `tools/hwdspmodel` owns the fixed-point model, float
@@ -501,8 +505,8 @@ contract references them, do not change bits:
     `CTRL[3]=1`; `SPECTRUM_SEQ` increments per snapshot.
 12. **ASR tap** is optional: `CAPABILITIES[0]=1` adds `m_axis_asr` and makes
     `CTRL[6]` effective; if `CAPABILITIES[0]=0` (reference model default,
-    allowed RTL configuration) `CTRL[6]` reads 0, `STATUS[5]=0` and software
-    keeps the CPU DSP for ASR vocal source.
+    allowed PL implementation configuration) `CTRL[6]` reads 0, `STATUS[5]=0`
+    and software keeps the CPU DSP for ASR vocal source.
 13. **STATUS[4] input_ready** = live `s_axis_tready`; **STATUS[3]** defined as
     sticky internal-saturation/fault flag, cleared only by soft reset.
 14. **DMA chunking & prime/flush**: explicit recipe and `O(N)` formula (§6.3);
@@ -538,7 +542,8 @@ only use this path when `CAPABILITIES[0]=1`; otherwise fallback to CPU.
 
 ## 12. Not covered by this task
 
-No Vivado synthesis/implementation, XSim simulation, or hardware bring-up in
-this deliverable (static spec + reference model + golden vectors only). RTL
-simulation pass, timing closure and board acceptance belong to the subsequent
-`hw-dsp-rtl` / `hw-dsp-bd` / `hw-dsp-sw` gates.
+No Vivado HLS synthesis/IP export, Vivado synthesis/implementation, PL
+simulation, or hardware bring-up in this deliverable (static spec + reference
+model + golden vectors only). HLS csim/IP export, PL simulation pass, timing
+closure and board acceptance belong to the subsequent `hw-dsp-hls` /
+`hw-dsp-hls-ip` / `hw-dsp-hls-bd` / `hw-dsp-sw` gates.
