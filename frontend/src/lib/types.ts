@@ -117,6 +117,24 @@ export interface PlayerStats {
   paused: boolean;
 }
 
+export type ASRModel = "large-v3" | "large-v3-turbo" | "medium" | "small" | "base" | "tiny";
+
+export interface ASRModelOption {
+  value: ASRModel;
+  label: string;
+}
+
+// Whisper models supported by faster-whisper, default first. Mirrors
+// asrModelOptions in cmd/audio-link/asr_project.go.
+export const ASR_MODEL_OPTIONS: readonly ASRModelOption[] = [
+  { value: "large-v3", label: "large-v3（默认 · 最准确）" },
+  { value: "large-v3-turbo", label: "large-v3-turbo（更快）" },
+  { value: "medium", label: "medium" },
+  { value: "small", label: "small" },
+  { value: "base", label: "base" },
+  { value: "tiny", label: "tiny" },
+];
+
 export type ASRServicePhase = "stopped" | "starting" | "ready" | "error";
 
 // State of the PC-local ASR service process managed by the backend.
@@ -129,6 +147,7 @@ export interface ASRServiceState {
   localUrl: string;
   boardUrl: string;
   port: number;
+  model: string;
   pid: number;
   logTail: string[] | null;
 }
@@ -187,6 +206,7 @@ export interface UIState extends EngineState {
   localAsrUrl: string;
   localAsr: LocalASRHealth;
   asrService: ASRServiceState;
+  asrModel: ASRModel;
   asrLanguage: string;
   source: SourceInfo;
   config: ConfigView;

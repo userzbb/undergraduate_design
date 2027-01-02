@@ -35,6 +35,7 @@ type Settings struct {
 	Board          string            `json:"board"`
 	LocalASRURL    string            `json:"localAsrUrl"`
 	ASRDir         string            `json:"asrDir,omitempty"`
+	ASRModel       string            `json:"asrModel,omitempty"`
 	ASRLanguage    string            `json:"asrLanguage"`
 	Config         config.ConfigView `json:"config"`
 	LastSourcePath string            `json:"lastSourcePath,omitempty"`
@@ -47,6 +48,7 @@ func defaultSettings() Settings {
 		Mode:        modeBoard,
 		Board:       defaultBoardAddress,
 		LocalASRURL: defaultLocalASRURL,
+		ASRModel:    defaultASRModel,
 		ASRLanguage: lang,
 		Config:      config.DefaultView(),
 	}
@@ -91,6 +93,9 @@ func normalizeSettings(in Settings) Settings {
 		if validateASRDir(cleaned) == nil {
 			out.ASRDir = cleaned
 		}
+	}
+	if model, err := normalizeASRModel(in.ASRModel); err == nil {
+		out.ASRModel = model
 	}
 	if lang, err := config.NormalizeASRLanguage(in.ASRLanguage); err == nil {
 		out.ASRLanguage = lang
@@ -269,6 +274,7 @@ func (a *App) currentSettingsLocked() Settings {
 		Board:          a.board,
 		LocalASRURL:    a.localASRURL,
 		ASRDir:         a.asrDir,
+		ASRModel:       a.asrModel,
 		ASRLanguage:    a.asrLanguage,
 		Config:         cloneConfigView(a.cfg),
 		LastSourcePath: a.lastSourcePath,
@@ -341,6 +347,7 @@ func newAppWithSettingsPath(path string) *App {
 		asrDir:         s.ASRDir,
 		asrConfigured:  s.ASRDir != "" && validateASRDir(s.ASRDir) == nil,
 		asrSuggested:   suggestASRDir(),
+		asrModel:       s.ASRModel,
 		cfg:            cloneConfigView(s.Config),
 		asrLanguage:    lang,
 		lastSourcePath: s.LastSourcePath,
@@ -361,6 +368,7 @@ func (a *App) applySettingsLocked(s Settings) {
 	a.localASR = LocalASRHealth{URL: s.LocalASRURL}
 	a.asrDir = s.ASRDir
 	a.asrConfigured = s.ASRDir != "" && validateASRDir(s.ASRDir) == nil
+	a.asrModel = s.ASRModel
 	a.asrLanguage = s.ASRLanguage
 	a.cfg = cloneConfigView(s.Config)
 	a.lastSourcePath = s.LastSourcePath

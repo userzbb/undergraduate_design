@@ -74,21 +74,36 @@ func TestProjectHasGpuExtraAndBuildArgs(t *testing.T) {
 	}
 
 	dir := makeASRProjectDir(t)
-	args := buildASRArgs(dir, asrServiceHost, asrServicePort)
+	args := buildASRArgs(dir, "large-v3", asrServiceHost, asrServicePort)
 	joined := strings.Join(args, " ")
 	if strings.Contains(joined, "--extra gpu") {
 		t.Fatalf("repo-like pyproject has no gpu extra, args = %v", args)
 	}
-	for _, want := range []string{"run", "--project " + dir, "--frozen", filepath.Join(dir, "server.py"), "--host 0.0.0.0", "--port 8765"} {
+	for _, want := range []string{"run", "--project " + dir, "--frozen", filepath.Join(dir, "server.py"), "--model large-v3", "--host 0.0.0.0", "--port 8765"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("args %v missing %q", args, want)
 		}
 	}
 
 	writeFile(t, filepath.Join(dir, "pyproject.toml"), string(withGPU))
-	args = buildASRArgs(dir, asrServiceHost, asrServicePort)
-	if !strings.Contains(strings.Join(args, " "), "--extra gpu") {
-		t.Fatalf("args for gpu extra project = %v, want --extra gpu", args)
+	args = buildASRArgs(dir, "large-v3-turbo", asrServiceHost, asrServicePort)
+	joined = strings.Join(args, " ")
+	if !strings.Contains(joined, "--extra gpu") || !strings.Contains(joined, "--model large-v3-turbo") {
+		t.Fatalf("args for gpu extra project = %v, want --extra gpu and --model large-v3-turbo", args)
+	}
+}
+
+func TestNormalizeASRModel(t *testing.T) {
+	if got, err := normalizeASRModel(""); err != nil || got != defaultASRModel {
+		t.Fatalf("empty model = %q, %v; want default %q", got, err, defaultASRModel)
+	}
+	for _, model := range []string{"large-v3", "large-v3-turbo", "medium", "small", "base", "tiny"} {
+		if got, err := normalizeASRModel(" " + model + " "); err != nil || got != model {
+			t.Fatalf("normalizeASRModel(%q) = %q, %v", model, got, err)
+		}
+	}
+	if _, err := normalizeASRModel("huge-99"); err == nil || !strings.Contains(err.Error(), "不支持") {
+		t.Fatalf("invalid model err = %v, want clear rejection", err)
 	}
 }
 

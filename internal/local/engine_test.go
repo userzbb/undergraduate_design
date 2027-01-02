@@ -264,19 +264,40 @@ func startASRServer(t *testing.T, handler func(call asrCall) map[string]any) (*h
 }
 
 func TestASRWindowsRequestsAndResultMapping(t *testing.T) {
-	srv, calls := startASRServer(t, func(call asrCall) map[string]any {
-		if call.query["start_ms"] == "1000" {
-			return map[string]any{"status": 0, "text": "hello world", "language": "en"}
+	var eng *Engine
+	var mu sync.Mutex
+	var got []asrCall
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		q := map[string]string{}
+		for k := range r.URL.Query() {
+			q[k] = r.URL.Query().Get(k)
 		}
-		return map[string]any{"status": 0, "text": "你好，世界", "language": "zh"}
-	})
-	ac, err := asr.NewClient(srv.URL, "auto", 2*time.Second)
+		mu.Lock()
+		got = append(got, asrCall{query: q, bodyLen: len(body), channels: q["channels"]})
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if q["start_ms"] == "2000" {
+			// The second 10 s window repeats the first sentence and adds a new
+			// one; make sure the first result is delivered before answering so
+			// the rolling order is deterministic.
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) && !eng.Snapshot().HaveASR {
+				time.Sleep(2 * time.Millisecond)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": 0, "text": "你好，世界。Hello world.", "language": "en"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": 0, "text": "你好，世界。", "language": "zh"})
+	}))
+	defer srv.Close()
+	ac, err := asr.NewClient(srv.URL, "auto", 5*time.Second)
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	eng := newEngine(t, nil)
+	eng = newEngine(t, nil)
 	eng.SetASR(ac, true)
-	blocks := sineBlocks(900, 440, 8000) // 4.5 s -> windows at 3 s and 4 s
+	blocks := sineBlocks(2700, 440, 8000) // 13.5 s -> windows at 10 s and 12 s (margin for replies)
 	if err := eng.Start(blocks); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -294,28 +315,33 @@ func TestASRWindowsRequestsAndResultMapping(t *testing.T) {
 		t.Fatalf("asr flags: have=%v flags=%+v", st.HaveASR, st.StatusFlags)
 	}
 	hist := st.ASRHistory
-	if hist[0].Text != "你好，世界" || hist[0].Language != "zh" || hist[0].Status != protocol.ASRStatusOK {
+	if hist[0].Text != "你好，世界。" || hist[0].Language != "zh" || hist[0].Status != protocol.ASRStatusOK {
 		t.Fatalf("first result = %+v", hist[0])
 	}
-	if hist[0].WindowStartMs != 0 || hist[0].WindowEndMs != 3000 {
-		t.Fatalf("first window = %d..%d, want 0..3000", hist[0].WindowStartMs, hist[0].WindowEndMs)
+	if hist[0].WindowStartMs != 0 || hist[0].WindowEndMs != 10000 {
+		t.Fatalf("first window = %d..%d, want 0..10000", hist[0].WindowStartMs, hist[0].WindowEndMs)
 	}
-	if hist[1].Text != "hello world" || hist[1].Language != "en" {
+	if hist[1].Text != "Hello world." || hist[1].Language != "en" {
 		t.Fatalf("second result = %+v", hist[1])
 	}
-	if hist[1].WindowStartMs != 1000 || hist[1].WindowEndMs != 4000 {
-		t.Fatalf("second window = %d..%d, want 1000..4000", hist[1].WindowStartMs, hist[1].WindowEndMs)
+	if hist[1].WindowStartMs != 2000 || hist[1].WindowEndMs != 12000 {
+		t.Fatalf("second window = %d..%d, want 2000..12000", hist[1].WindowStartMs, hist[1].WindowEndMs)
 	}
-	got := calls()
-	if len(got) < 2 {
-		t.Fatalf("asr server got %d calls", len(got))
+	mu.Lock()
+	calls := append([]asrCall(nil), got...)
+	mu.Unlock()
+	if len(calls) < 2 {
+		t.Fatalf("asr server got %d calls", len(calls))
 	}
-	if got[0].query["window_ms"] != "3000" || got[0].query["rate"] != "48000" || got[0].query["channels"] != "2" {
-		t.Fatalf("first call query = %v", got[0].query)
+	if calls[0].query["window_ms"] != "10000" || calls[0].query["rate"] != "48000" || calls[0].query["channels"] != "2" {
+		t.Fatalf("first call query = %v", calls[0].query)
 	}
-	wantBytes := 144000 * 2 * 2
-	if got[0].bodyLen != wantBytes {
-		t.Fatalf("first call body = %d bytes, want %d", got[0].bodyLen, wantBytes)
+	wantBytes := 480000 * 2 * 2
+	if calls[0].bodyLen != wantBytes {
+		t.Fatalf("first call body = %d bytes, want %d", calls[0].bodyLen, wantBytes)
+	}
+	if calls[1].query["start_ms"] != "2000" {
+		t.Fatalf("second call start_ms = %q, want 2000", calls[1].query["start_ms"])
 	}
 }
 
@@ -329,7 +355,7 @@ func TestASRVocalSourceSendsMono(t *testing.T) {
 	}
 	eng := newEngine(t, nil)
 	eng.SetASR(ac, true)
-	if err := eng.Start(sineBlocks(700, 440, 8000)); err != nil {
+	if err := eng.Start(sineBlocks(2300, 440, 8000)); err != nil { // 11.5 s -> one 10 s window
 		t.Fatalf("Start: %v", err)
 	}
 	cfg := protocol.DefaultConfig()
@@ -350,42 +376,60 @@ func TestASRVocalSourceSendsMono(t *testing.T) {
 	if len(got) == 0 || got[0].query["channels"] != "1" || got[0].query["language"] != "zh" {
 		t.Fatalf("calls = %+v", got)
 	}
-	if got[0].bodyLen != 144000*1*2 {
-		t.Fatalf("mono body = %d, want %d", got[0].bodyLen, 288000)
+	if got[0].bodyLen != 480000*1*2 {
+		t.Fatalf("mono body = %d, want %d", got[0].bodyLen, 960000)
 	}
 }
 
 func TestASRErrorAndEmptyMapping(t *testing.T) {
-	srv, _ := startASRServer(t, func(call asrCall) map[string]any {
-		if call.query["start_ms"] == "0" {
+	t.Run("error", func(t *testing.T) {
+		srv, _ := startASRServer(t, func(asrCall) map[string]any {
 			return map[string]any{"status": 1, "error": "模型加载失败"}
+		})
+		ac, _ := asr.NewClient(srv.URL, "zh", 5*time.Second)
+		eng := newEngine(t, nil)
+		eng.SetASR(ac, true)
+		if err := eng.Start(sineBlocks(2300, 440, 8000)); err != nil {
+			t.Fatalf("Start: %v", err)
 		}
-		return map[string]any{"status": 0, "text": "", "language": "zh"}
+		cfg := protocol.DefaultConfig()
+		cfg.ASREnabled = true
+		if _, err := eng.ApplyConfig(cfg); err != nil {
+			t.Fatalf("ApplyConfig: %v", err)
+		}
+		waitFor(t, "error result", func() bool { return eng.Snapshot().HaveASR })
+		rec := eng.Snapshot().ASR
+		if rec.Status != protocol.ASRStatusError || rec.Text != "模型加载失败" || rec.Language != "zh" {
+			t.Fatalf("error record = %+v", rec)
+		}
 	})
-	ac, _ := asr.NewClient(srv.URL, "zh", 2*time.Second)
-	eng := newEngine(t, nil)
-	eng.SetASR(ac, true)
-	if err := eng.Start(sineBlocks(850, 440, 8000)); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	cfg := protocol.DefaultConfig()
-	cfg.ASREnabled = true
-	if _, err := eng.ApplyConfig(cfg); err != nil {
-		t.Fatalf("ApplyConfig: %v", err)
-	}
-	waitFor(t, "error result", func() bool { return eng.Snapshot().HaveASR })
-	rec := eng.Snapshot().ASR
-	if rec.Status != protocol.ASRStatusError || rec.Text != "模型加载失败" || rec.Language != "zh" {
-		t.Fatalf("error record = %+v", rec)
-	}
-	waitFor(t, "empty result", func() bool {
+
+	t.Run("empty does not spam", func(t *testing.T) {
+		srv, _ := startASRServer(t, func(asrCall) map[string]any {
+			return map[string]any{"status": 0, "text": "", "language": "zh"}
+		})
+		ac, _ := asr.NewClient(srv.URL, "zh", 5*time.Second)
+		eng := newEngine(t, nil)
+		eng.SetASR(ac, true)
+		if err := eng.Start(sineBlocks(2400, 440, 8000)); err != nil { // 12 s -> two windows
+			t.Fatalf("Start: %v", err)
+		}
+		cfg := protocol.DefaultConfig()
+		cfg.ASREnabled = true
+		if _, err := eng.ApplyConfig(cfg); err != nil {
+			t.Fatalf("ApplyConfig: %v", err)
+		}
+		waitFor(t, "first empty result", func() bool { return eng.Snapshot().HaveASR })
+		first := eng.Snapshot().ASR
+		if first.Status != protocol.ASRStatusEmpty || first.Text != "" {
+			t.Fatalf("empty record = %+v", first)
+		}
+		waitFor(t, "engine finished", func() bool { return eng.Snapshot().Phase == client.PhaseFinished })
 		st := eng.Snapshot()
-		return st.ASR.ResultSeq > rec.ResultSeq
+		if len(st.ASRHistory) != 1 || st.ASR.ResultSeq != first.ResultSeq {
+			t.Fatalf("silence windows must not append records: history=%d seq=%d (first seq %d)", len(st.ASRHistory), st.ASR.ResultSeq, first.ResultSeq)
+		}
 	})
-	rec = eng.Snapshot().ASR
-	if rec.Status != protocol.ASRStatusEmpty || rec.Text != "" {
-		t.Fatalf("empty record = %+v", rec)
-	}
 }
 
 func TestASRUnavailableDoesNotBlockVocalAndEQ(t *testing.T) {

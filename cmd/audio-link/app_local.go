@@ -21,6 +21,10 @@ const (
 	modeLocal           = "local"
 	defaultLocalASRURL  = "http://127.0.0.1:8765"
 	localASRProbePeriod = 5 * time.Second
+	// localASRTimeout is the HTTP timeout for one /v1/transcribe request.
+	// Local mode sends 10 s windows to large-v3 class models, which can take
+	// well over the 10 s default of internal/asr, so give it 30 s.
+	localASRTimeout = 30 * time.Second
 )
 
 // LocalASRHealth is the last health-check result for the PC-local ASR HTTP
@@ -195,7 +199,7 @@ func (a *App) applyLocalASRLocked() {
 	}
 	var client *asr.Client
 	if a.localASRURL != "" {
-		if c, err := asr.NewClient(a.localASRURL, a.asrLanguage, 0); err == nil {
+		if c, err := asr.NewClient(a.localASRURL, a.asrLanguage, localASRTimeout); err == nil {
 			client = c
 		}
 	}

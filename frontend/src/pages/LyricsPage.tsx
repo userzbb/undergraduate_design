@@ -29,7 +29,7 @@ function SubtitleStage({ record, active }: { record: ASRRecord | null; active: b
       <div className="asr-stage">
         <div className="empty-note">
           {active
-            ? "尚无字幕结果。ASR 按 3 秒窗口、每 1 秒步进识别，结果会显示在这里。"
+            ? "尚无字幕结果。ASR 按 10 秒窗口、每 2 秒步进滚动识别，重叠部分自动合并去重，结果会显示在这里。"
             : "ASR 尚未启用。在上方开启“启用 ASR 识别”并应用配置，开始播放后即可看到滚动字幕。"}
         </div>
       </div>
@@ -92,8 +92,8 @@ export function LyricsPage() {
     <>
       <p className="page-lead">
         {local
-          ? "本地模式：本机每 1 秒取最近 3 秒音频，直接调用本机 ASR HTTP 服务（/v1/transcribe），把识别结果作为滚动字幕显示。支持中文与 English，可先过滤伴奏再识别人声。"
-          : "板卡模式：板端按固定窗口（3 秒窗、1 秒步进）调用本机 ASR 服务，识别结果以 ASR_RESULT（Type 11）回传并滚动显示。支持中文与 English，可先过滤伴奏再识别人声。"}
+          ? "本地模式：本机每 2 秒取最近 10 秒音频，直接调用本机 ASR HTTP 服务（/v1/transcribe）；重叠窗口的输出会滚动合并去重，完整句子进入“最近结果”，尾部未说完的部分作为当前字幕持续更新。支持中文与 English，可先过滤伴奏再识别人声。"
+          : "板卡模式：板端按识别窗口节拍调用本机 ASR 服务，识别结果以 ASR_RESULT（Type 11）回传并滚动显示（板端窗口长度由板端配置决定）。支持中文与 English，可先过滤伴奏再识别人声。"}
       </p>
 
       <section className="card" aria-labelledby="card-asr-config">
@@ -249,7 +249,7 @@ export function LyricsPage() {
               当前字幕
             </h2>
             <p className="card-desc">
-              显示选中窗口的识别文本、时间范围（音频流位置）、语种与状态（0 成功 / 1 错误 / 2 空结果）。
+              显示滚动字幕（重叠窗口自动合并去重，完整句子进入历史、尾部实时更新）的文本、时间范围（音频流位置）、语种与状态（0 成功 / 1 错误 / 2 空结果）。
             </p>
           </div>
         </div>

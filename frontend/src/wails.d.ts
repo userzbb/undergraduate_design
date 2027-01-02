@@ -7,7 +7,8 @@ export interface WailsAppBindings {
   SelectFile(): Promise<SourceInfo>;
   SetBoardAddress(addr: string): Promise<void>;
   SetMode(mode: string): Promise<void>;
-  SetLocalASRURL(url: string): Promise<void>;
+    SetLocalASRURL(url: string): Promise<void>;
+    SetASRModel(model: string): Promise<void>;
   CheckLocalASR(): Promise<void>;
   ResetSettings(): Promise<void>;
   GetASRManagerState(): Promise<ASRServiceState>;

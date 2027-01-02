@@ -48,6 +48,7 @@ type UIState struct {
 	LocalASRURL  string            `json:"localAsrUrl"`
 	LocalASR     LocalASRHealth    `json:"localAsr"`
 	ASRService   ASRServiceState   `json:"asrService"`
+	ASRModel     string            `json:"asrModel"`
 	ASRLanguage  string            `json:"asrLanguage"`
 	Source       SourceInfo        `json:"source"`
 	Config       config.ConfigView `json:"config"`
@@ -75,6 +76,7 @@ type App struct {
 	asrDir         string
 	asrConfigured  bool
 	asrSuggested   string
+	asrModel       string
 	lanIP          string
 	cfg            config.ConfigView
 	asrLanguage    string
@@ -824,6 +826,7 @@ func (a *App) GetState() UIState {
 		LocalASRURL:  a.localASRURL,
 		LocalASR:     a.localASR,
 		ASRService:   a.asrServiceStateLocked(),
+		ASRModel:     a.asrModel,
 		ASRLanguage:  a.asrLanguage,
 		Source:       a.source,
 		Config:       cloneConfigView(a.cfg),
