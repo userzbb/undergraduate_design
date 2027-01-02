@@ -1,4 +1,5 @@
 import { Alert } from "../components/Alert";
+import { HwAccelBadge } from "../components/HwAccelBadge";
 import { Icon } from "../components/Icon";
 import { Switch } from "../components/Switch";
 import { useAudio } from "../state/AudioContext";
@@ -55,6 +56,9 @@ export function VoicePage() {
               保留立体声中置声道的能量并压低两侧伴奏；仅对双声道源有效。
             </p>
           </div>
+          <div className="card-head-side">
+            <HwAccelBadge state={state} requested={draft.hwAccel} algo="人声掩蔽 + 谱减" />
+          </div>
         </div>
         <div className="card-body">
           <div className="option-row">
@@ -98,7 +102,7 @@ export function VoicePage() {
               噪声降噪
             </h2>
             <p className="card-desc">
-              平稳噪声谱减：先学习环境的噪声谱，再按强度从频谱中扣除噪声底。每次重新开始播放都会重置噪声谱。
+              平稳噪声谱减：先学习环境的噪声谱，再按强度从频谱中扣除噪声底。每次重新开始播放都会重置噪声谱。人声提取与噪声降噪均由“硬件加速”页的总开关统一控制。
             </p>
           </div>
         </div>

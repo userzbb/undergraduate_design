@@ -115,6 +115,12 @@ export function LyricsPage() {
           </div>
         </div>
         <div className="card-body">
+          <div className="notice-line">
+            <Icon name="info" size={14} />
+            <span>
+              语音识别始终由电脑端本机服务完成，不使用板端硬件加速，本页没有硬件加速开关；硬件加速仅作用于音频处理，可在“硬件加速”页面设置。
+            </span>
+          </div>
           <div className="option-row">
             <div className="option-text">
               <span className="option-label">启用 ASR 识别</span>

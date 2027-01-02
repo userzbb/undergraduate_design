@@ -38,7 +38,7 @@
 
 ### 3.2 CONFIG = 3（128 B）
 `u16 version(=1); u8 flags; u8 eq_stages; u8 denoise_strength; u8 noise_learn; u8 reserved[2]; Stage stages[6]`（总 8 + 120 = 128）。
-`flags`: bit0 vocal, bit1 denoise, bit2 asr（ASR 字幕开关）, bit3 asr_vocal_source（ASR 可选使用人声提取后的音频；默认 0=raw，与人声提取功能独立）, bit4 hw_accel（请求板端 PL FPGA 硬件加速 DSP；默认 0=CPU DSP，板端不可用/失败自动回退 CPU，旧板端忽略该位）。
+`flags`: bit0 vocal, bit1 denoise, bit2 asr（ASR 字幕开关）, bit3 asr_vocal_source（ASR 可选使用人声提取后的音频；默认 0=raw，与人声提取功能独立）, bit4 hw_accel（请求板端可编程逻辑 PL 硬件加速 DSP；默认 0=处理器处理，板端不可用/失败自动回退处理器，旧板端忽略该位；客户端总开关在“系统 → 硬件加速”页）。
 `Stage`（20 B）：`u8 enabled; u8 type; u16 reserved; f32 fc_hz; f32 q; f32 gain_db; f32 reserved2`。
 校验：version==1；flags 只允许 0..31；eq_stages ≤ 6；启用 stage 的 type 0..5；fc 20..20000 且 finite；q 0.1..20 且 finite；gain -24..24 且 finite。
 `header.seq` 为配置请求序号；PC 等对应 ACK，50 ms 重发，最多 3 次。

@@ -25,8 +25,8 @@ const FLAG_ITEMS: ReadonlyArray<{ key: keyof StatusFlags; label: string }> = [
   { key: "noiseLearning", label: "噪声学习中" },
   { key: "asrReady", label: "ASR 就绪" },
   { key: "asrActive", label: "ASR 活动中" },
-  { key: "hwReady", label: "HW 就绪" },
-  { key: "hwActive", label: "HW 加速中" },
+  { key: "hwReady", label: "硬件就绪" },
+  { key: "hwActive", label: "硬件加速中" },
 ];
 
 const MODE_CARDS: ReadonlyArray<{ mode: RunMode; title: string; icon: "plug" | "headphones"; desc: string }> = [
@@ -106,7 +106,7 @@ function AckErrorsCard({ state }: { state: UIState }) {
   );
 }
 
-export function DiagnosticsPage() {
+export function DiagnosticsPage({ onNavigate }: { onNavigate?: (page: "hardware") => void } = {}) {
   const {
     state,
     busy,
@@ -593,7 +593,7 @@ export function DiagnosticsPage() {
                 />
                 <Kv label="板端时钟" value={state.boardMs > 0 ? formatUptime(state.boardMs) : "—"} />
                 <Kv
-                  label="FPGA 硬件加速"
+                  label="硬件加速"
                   value={hw.label}
                   tone={
                     hw.tone === "green" || hw.tone === "accent"
@@ -605,6 +605,22 @@ export function DiagnosticsPage() {
                   wide
                 />
               </KvGrid>
+              <div className="diag-address-hint">
+                硬件加速总开关与各处理阶段说明在“硬件加速”页面统一设置；这里仅显示只读状态。
+                {onNavigate && (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => onNavigate("hardware")}
+                    >
+                      <Icon name="chip" size={13} />
+                      前往硬件加速
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </section>
 
@@ -918,6 +934,24 @@ export function DiagnosticsPage() {
               <Icon name="reset" size={14} />
               {busy === "resetSettings" ? "恢复中…" : "恢复默认设置"}
             </button>
+          </div>
+        </div>
+        <div className="card-body">
+          <div className="status-line">
+            <span>硬件加速</span>
+            <span className={`badge badge-${hw.tone}`}>
+              <span className={`dot dot-${hw.tone}`} />
+              {hw.label}
+            </span>
+            {onNavigate && (
+              <button type="button" className="btn btn-sm" onClick={() => onNavigate("hardware")}>
+                <Icon name="chip" size={13} />
+                前往硬件加速
+              </button>
+            )}
+            <span className="text-xs text-muted">
+              总开关与只读硬件/算法信息在“硬件加速”页统一管理；本页仅显示只读状态。
+            </span>
           </div>
         </div>
       </section>

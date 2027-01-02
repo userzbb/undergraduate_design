@@ -55,14 +55,26 @@ direct cable `http://192.168.7.1:8765`) in the board's `--asr-url`.
 3. Apply filter/EQ preset or custom stages, vocal extraction, denoise (learn
    noise while playing), spectrum; ASR can be toggled independently and does not
    block other features if unavailable.
-   **均衡与滤波 → FPGA 硬件加速（板端 DSP）** sets CONFIG `FlagHWAccel`
-   (bit4) on the next Apply: the board tries PL acceleration for all audio DSP
-   and falls back to its CPU DSP when hardware is off/unavailable/fails; the
-   status line shows `HW 就绪` / `HW 加速中` / `CPU 回退（硬件未就绪）` from
-   STATUS `FlagHWReady` (bit8) / `FlagHWActive` (bit9). Older boards ignore
-   the flag and report no HW bits, which the client shows as CPU fallback.
-   Local mode has no board PL: the switch is disabled and the flag is never
-   sent.
+   **系统 → 硬件加速 → 启用板端硬件加速** is the single global toggle for
+   CONFIG `FlagHWAccel` (bit4), applied on the next “应用配置”: the board runs
+   vocal extraction, denoise, EQ/filter, spectrum and the streaming STFT in PL
+   when enabled, and falls back to its CPU DSP as a whole when off, unavailable
+   or failing. Status comes from STATUS `FlagHWReady` (bit8) /
+   `FlagHWActive` (bit9) and is shown with the hardware named: `Zynq PL 硬件加速中`,
+   `Zynq PL 就绪（硬件加速未启用）`, `已启用，等待板端 Zynq PL`,
+   `CPU 回退（Zynq PS 处理器处理）`, `未启用（Zynq PS CPU 处理）`,
+   `本地模式不适用（无板端 Zynq PL）`. The page also documents the hardware:
+   Zynq-7020 PL DSP engine `audio_dsp_top`, AXI4-Stream + AXI DMA (MM2S/S2MM,
+   base 0x40020000), AXI4-Lite control/status (`audio_dsp` base 0x40010000),
+   PS7 `S_AXI_HP0` to DDR, FCLK0 100 MHz, existing `audio_ctrl` LED block at
+   0x40000000 unchanged; PL modules = STFT/ISTFT, vocal mask, denoise, 6-stage
+   biquad, 1024-point spectrum FFT; ASR/Whisper stays on the PC service and the
+   PS ARM Cortex-A9 only does HTTP/protocol/network/control and CPU-DSP
+   fallback. 均衡与滤波 / 人声与降噪 / 实时频谱 / 播放 pages show a read-only
+   status badge with the algorithm attribution (no toggle); 歌词字幕 has no
+   hardware switch and ASR stays on the PC service. Older boards ignore the
+   flag and report no HW bits, which the client shows as CPU fallback. Local
+   mode has no board PL: the switch is disabled and the flag is never sent.
 4. Optional “先过滤伴奏再识别” uses vocal/denoise output for ASR while playback
    keeps its own chain. ASR window is **10 s with 2 s hop** (30 s HTTP timeout).
 5. Settings persist across refresh/restart (no auto-play).

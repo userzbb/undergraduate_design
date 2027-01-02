@@ -1,7 +1,7 @@
 import type { IconName } from "../components/Icon";
 import { PREF_KEYS, readPref, writePref } from "../lib/prefs";
 
-export type PageId = "playback" | "equalizer" | "voice" | "spectrum" | "lyrics" | "diagnostics";
+export type PageId = "playback" | "equalizer" | "voice" | "spectrum" | "lyrics" | "diagnostics" | "hardware";
 
 export interface PageMeta {
   id: PageId;
@@ -17,6 +17,7 @@ export const PAGES: ReadonlyArray<PageMeta> = [
   { id: "voice", label: "人声与降噪", title: "人声与降噪", icon: "mic", group: "工作台" },
   { id: "spectrum", label: "实时频谱", title: "实时频谱", icon: "spectrum", group: "工作台" },
   { id: "lyrics", label: "歌词字幕", title: "歌词字幕", icon: "captions", group: "工作台" },
+  { id: "hardware", label: "硬件加速", title: "硬件加速", icon: "chip", group: "系统" },
   { id: "diagnostics", label: "连接与诊断", title: "连接与诊断", icon: "plug", group: "系统" },
 ];
 

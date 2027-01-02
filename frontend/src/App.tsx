@@ -13,6 +13,7 @@ import { LyricsPage } from "./pages/LyricsPage";
 import { PlaybackPage } from "./pages/PlaybackPage";
 import { SpectrumPage } from "./pages/SpectrumPage";
 import { VoicePage } from "./pages/VoicePage";
+import { HardwarePage } from "./pages/HardwarePage";
 import { AudioProvider, useAudio } from "./state/AudioContext";
 import { PAGES, readLastPage, saveLastPage, type PageId } from "./state/pages";
 import { useSidebarWidth, type SidebarWidthController } from "./state/useSidebarWidth";
@@ -29,7 +30,7 @@ const MODE_OPTIONS: ReadonlyArray<SegmentedOption<RunMode>> = [
 ];
 
 const NAV_GROUPS: ReadonlyArray<"工作台" | "系统"> = ["工作台", "系统"];
-const DRAFT_PAGES: ReadonlyArray<PageId> = ["equalizer", "voice", "lyrics"];
+const DRAFT_PAGES: ReadonlyArray<PageId> = ["equalizer", "voice", "lyrics", "hardware"];
 
 function Sidebar({
   page,
@@ -205,8 +206,10 @@ function PageContent({ page, onNavigate }: { page: PageId; onNavigate: (page: Pa
       return <SpectrumPage />;
     case "lyrics":
       return <LyricsPage />;
+    case "hardware":
+      return <HardwarePage onNavigate={onNavigate} />;
     case "diagnostics":
-      return <DiagnosticsPage />;
+      return <DiagnosticsPage onNavigate={onNavigate} />;
   }
 }
 
