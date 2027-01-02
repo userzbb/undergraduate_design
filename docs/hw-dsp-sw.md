@@ -112,11 +112,11 @@ Register/stream behaviour:
   - `BLOCK_FRAMES` (`0x0014`): `240` (informational for HW).
   - `BIQUAD_COEF` (`0x0020 + (stage*5+coef)*4`): enabled CONFIG stages packed
     in order (max 6); unused stages written as unity (`b0=1`, rest 0).
-    Coefficients are signed 32-bit fixed point with `CoefFracBits = 27`
-    (`Q5.27`), one constant in `regs.go`. **Assumption**: `hw-dsp-spec`/RTL
-    own the fixed-point model; if the final model picks another fractional
-    width, change `CoefFracBits` (and the RTL together) — this is the only
-    scaling constant on the software side.
+    Coefficients are signed 28-bit **Q5.23** payloads sign-extended into the
+    32-bit register (`1.0 = 1<<23`, range ±16), matching the `hw-dsp-spec`
+    fixed-point model (`internal/hwdsp/biquad.go`, `fixed.go`). `CoefFracBits = 23`
+    and `CoefSatMin/Max = -(1<<27)..(1<<27)-1` are the only scaling constants
+    on the software side.
   - `CTRL` (`0x0008`): `[0] enable=1`, `[1] vocal`, `[2] denoise`,
     `[3] spectrum=1`, `[4] biquad=1` iff at least one enabled stage,
     `[5] noise_learn`, `[6] asr_tap=0` (hardware context optional; not
@@ -124,22 +124,33 @@ Register/stream behaviour:
     `BeginSession`).
 - Session start (`BeginSession`): CTRL soft reset (bit7 then 0), DMA reset
   (both channels: CR reset → poll SR halted → CR run/stop, interrupts masked),
-  apply config. **Latency**: the hardware stream output is delayed by 512
-  frames (initial zeros) relative to input, which equals the CPU
-  STFT(512/hop128) + latency-FIFO path (`out[f] = proc(in[f-512])`). No extra
-  pre-roll/flush is needed under the contract's delay semantics; the daemon
-  writes 240-frame chunks and the output stream naturally starts with the 512
-  zero frames. `TestLatencyAlignment512` verifies this against a fake DMA/DSP
-  bus model.
+  apply config, clear the stream counters and seed a **512-frame zero output
+  FIFO** (2048 bytes of stereo S16 in Go memory).
 - Chunk transfer (`Process`): copy 240 stereo frames (960 bytes, S16LE L,R)
-  into a 4 KB coherent slot, program S2MM (dst phys, len) then MM2S (src phys,
-  len), poll both `SR` IOC bits with a bounded timeout (20 ms default) checking
-  error bits, check `STATUS[3]` overflow sticky, read the 960-byte output slot.
-  Two input/output slot pairs alternate (double buffering, single in-flight
+  into a 4 KB coherent slot; program MM2S (src phys, 960 bytes) and, when the
+  streaming core has released output frames, S2MM (dst phys, exact released
+  length); poll `SR` IOC bits with a bounded timeout (20 ms default) checking
+  error bits; check `STATUS[3]` overflow sticky; copy the released output
+  frames into the latency FIFO and pop 240 frames to the caller. Two
+  input/output slot pairs alternate (double buffering, single in-flight
   transfer under the server mutex).
-- Noise learn: `StartNoiseLearn` sets `CTRL[5]`; daemon polls
-  `NOISE_LEARN_PROGRESS` (`0x0018`) and `STATUS[1]` noise_ready (hardware
-  auto-clears after 375 frames).
+- **Streaming model / latency**: per the `hw-dsp-spec` fixed-point model
+  (`audio_dsp_top`), the core processes its first STFT frame after 128 input
+  frames, discards three priming hops and starts releasing 128-frame output
+  hops once 512 input frames have been accepted:
+  `OutputFramesAvailable(N) = 128 * max(0, floor(N/128) - 3)`. Chunks 0 and 1
+  (240/480 input frames) are therefore **MM2S-only** (no output beats); later
+  chunks arm S2MM for the exact newly released count (128 or 256 frames = 512
+  or 1024 bytes) before starting MM2S. The device's 512-frame zero FIFO maps
+  that hop-granular stream to exactly 240 output frames per input chunk with
+  `out[f] = proc(in[f-512])`, matching the Go STFT + latency-FIFO path
+  (no pre-roll is needed; the FIFO holds the initial zeros). `TestOutputFramesAvailable`
+  and `TestLatencyAlignment512` verify the formula and the end-to-end
+  alignment against a fake register/DMA bus.
+- Noise learn: `StartNoiseLearn` sets `CTRL[5]`; hardware accumulates one
+  frame per STFT frame (128 input frames) and auto-clears after 375 frames
+  (48000 samples ≈ 1 s). Daemon polls `NOISE_LEARN_PROGRESS` (`0x0018`) and
+  `STATUS[1]` noise_ready.
 - Spectrum: `ReadSpectrum` polls `SPECTRUM_SEQ` (`0x001C`) at 20 Hz
   (daemon's existing `sendSpectrumLocked` tick) and reads the 512 × 32-bit
   bins at `0x3000..0x37FF` only when the sequence advanced; values clamp to
@@ -208,11 +219,12 @@ not used by the daemon:
 Offline only (no real `/dev/mem`, `/dev/audio_dma`):
 
 - `internal/hwdsp/device_test.go`: fake AXI4-Lite register bus + fake AXI DMA
-  engine + in-memory coherent buffer with a 512-frame delay-line DSP model.
-  Covers probe ID/VERSION mismatch and `Reprobe`, config/CTRL/strength/coef
-  mapping, 512-frame latency alignment, DMA timeout / DMA error / overflow
-  status faults and recovery, noise learning progress/status, spectrum
-  sequence polling/caching, fixed-point scaling.
+  engine + in-memory coherent buffer emulating the `hw-dsp-spec` streaming
+  model (hop-granular output availability, 512-frame latency, 375-frame
+  learning). Covers probe ID/VERSION mismatch and `Reprobe`, config/CTRL/
+  strength/coef mapping, `OutputFramesAvailable`, 512-frame latency alignment,
+  DMA timeout / DMA error / overflow status faults and recovery, noise
+  learning progress/status, spectrum sequence polling/caching, Q5.23 scaling.
 - `internal/board/hw_test.go`: fake `hwdsp.Backend` in the server tests.
   Covers probe unavailable (CPU kept), HW active bypass latency + status
   flags, config mapping and noise learn, mid-session fallback on process /
@@ -232,21 +244,22 @@ gofmt -l .
 
 ## 6. Assumptions needing a real-board check
 
-1. **AXI DMA stream semantics**: the RTL streaming core must emit an output
-   beat per input beat with the 512-frame delay included from the first beat
-   (delayed pipeline model), so an equal-length MM2S/S2MM pair (960 bytes in
-   → 960 bytes out) completes on the very first chunk. If the core instead
-   suppresses all output beats until 512 input frames have been consumed, the
-   daemon needs a priming phase + software latency restore; verify on
-   hardware and adjust `hwdsp.BeginSession` if so.
+1. **AXI DMA stream semantics**: the daemon follows the `hw-dsp-spec` model
+   (`OutputFramesAvailable`, 128-frame hop releases starting at 512 input
+   frames, 375-frame noise learn). It assumes the RTL core accepts input
+   chunks while buffering/releasing output hops with the same accounting, and
+   that `STATUS[3]` sticky overflow is set on any stream error. If the RTL
+   emits at different granularity, adjust `OutputFramesAvailable` in
+   `internal/hwdsp/regs.go` and verify on hardware.
 2. **Connectivity**: `/dev/mem` mapping of `0x40010000` and `0x40020000` and
    `S_AXI_HP0` DMA to DDR (32-bit address space, `dma_alloc_coherent`
    physical address < 4 GB).
 3. **Cache coherency**: coherent buffer is mapped non-cached via
    `dma_mmap_coherent`; no explicit cache maintenance in the daemon (correct
    for Zynq-7000 `dma_alloc_coherent`).
-4. **Fixed-point Q format** of `BIQUAD_COEF` (`CoefFracBits=27`) and
-   `DENOISE_STRENGTH` (Q15) must match the final `hw-dsp-spec` model/RTL.
+4. **Fixed-point Q format** of `BIQUAD_COEF` (Q5.23, 28-bit payload
+   sign-extended, `1.0 = 1<<23`) and `DENOISE_STRENGTH` (Q15) matches the
+   current `hw-dsp-spec` model; re-check if the spec/RTL changes them.
 5. **DMA timing**: 20 ms done timeout per 240-frame (5 ms audio) chunk; TX/RX
    underrun/overflow is expected to be reported through `STATUS[3]` sticky
    (triggers fallback).

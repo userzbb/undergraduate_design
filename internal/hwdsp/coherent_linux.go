@@ -48,9 +48,9 @@ func OpenCoherent(path string) (CoherentBuffer, error) {
 		f.Close()
 		return nil, fmt.Errorf("hwdsp: ioctl %s GET_INFO: %w", path, errno)
 	}
-	if info.Size < 4*SlotSize || int(info.Size) > 1<<32-1 {
+	if info.Size < 4*SlotSize || info.Size > 1<<31-1 {
 		f.Close()
-		return nil, fmt.Errorf("hwdsp: %s buffer too small (%d bytes)", path, info.Size)
+		return nil, fmt.Errorf("hwdsp: %s buffer size %d out of range", path, info.Size)
 	}
 	mem, err := syscall.Mmap(int(f.Fd()), 0, int(info.Size),
 		syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
