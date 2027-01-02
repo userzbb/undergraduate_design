@@ -68,6 +68,12 @@
 - **决定**：非法 CONFIG 返回 ACK 错误码并保留旧配置；无活动流时 `noise_learn`/CONTROL 返错；NPU 不可用且未指定 `--software-kws` 时 KWS CONFIG 返回错误码 6；音频丢包补静音并计数；PC 1 s 无 PONG/STATUS 报无响应并停止播放。
 - **理由**：可诊断、无静默行为变化；符合宪法第 III 条。
 
+## D11. 板载 4 LED 状态指示
+
+- **决定**：利用 AX7Z020 板载 4 个 PL Bank35 LED（LED1 J14、LED2 K14、LED3 J18、LED4 H18，低电平点亮），在 `audio_npu` AXI-Lite 增加 `LEDS` 寄存器（偏移 `0x000C`，bit0..3），顶层输出 `led_n[3:0]=~LEDS[3:0]`。板端 daemon 用 4 个独立状态位表示：bit0=流激活、bit1=处理（EQ/人声/降噪有效）、bit2=KWS 就绪、bit3=注意/告警；完整 16 组合见 `contracts/npu-registers.md` 2.1。
+- **理由**：用户要求用 4 LED 亮灭组合表示实现状态；LED 是 PL 物理 IO（非 MIO/EMIO），接在现有寄存器最省资源；低有效极性已按板级表核对（Bank35 默认 3.3V）。所有组合含义固定，便于上板目测与验收（0000/0001/0011/0101/0111/1111）。
+- **否决**：用 EMIO 或额外 GPIO IP（不需要，AXI-Lite 已存在）；用 LED 闪烁编码（用户只要求亮灭组合且闪烁难验收）；把状态位塞进协议 STATUS flags（会改协议且 PC 无需依赖 LED 状态）。
+
 ## 开放问题
 
 无。`spec.md` 的假设与上文 D1–D10 已覆盖实现所需决定；执行中如发现与板卡/工具链事实冲突，必须记录证据并更新本文件与 plan/contracts。

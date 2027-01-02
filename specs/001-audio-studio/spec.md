@@ -22,7 +22,8 @@
 
 1. **Given** 板子与 PC 直连且 `audio-noded` 运行，**When** 用户在客户端选择 30 s WAV 并点击播放，**Then** 客户端显示连接/RTT/流计数，板子回传音频被连续播放且无欠载。
 2. **Given** 音频正在播放，**When** 用户切换到“低通 1 kHz”预设，**Then** 配置 ACK 成功，10 kHz 测试分量相对输入衰减 ≥30 dB，且其他界面状态保持。
-3. **Given** 用户处于“自定义”页面，**When** 添加不超过 6 级滤波器并修改 fc/Q/gain，**Then** 参数校验通过并实时生效；非法参数被拒绝且旧配置继续播放。
+ 3. **Given** 用户处于“自定义”页面，**When** 添加不超过 6 级滤波器并修改 fc/Q/gain，**Then** 参数校验通过并实时生效；非法参数被拒绝且旧配置继续播放。
+4. **Given** 板子运行且 4 个 LED 接在 PL Bank35，**When** 流/处理/KWS/告警状态变化，**Then** 4 个 LED 按 `contracts/npu-registers.md` 的 16 组合位掩码（`LED4..LED1` = bit3..bit0，低电平点亮）显示当前状态。
 
 ### User Story 2 - 人声提取、降噪与实时频谱 (Priority: P2)
 
@@ -101,6 +102,7 @@
 - **FR-016**: 系统 MUST 提供托管轻量 CI（Go 测试/前端构建/Windows exe）与自托管 Vivado/EDF workflow，不写死 runner 绝对路径。
 - **FR-017**: 系统 MUST 提供 `audio-e2e` 上板验收工具与 `artifacts/acceptance/*.json` 证据，覆盖流、滤波、人声、降噪、频谱、KWS、长稳与延迟。
 - **FR-018**: 系统 MUST 遵守错误处理：非法 CONFIG 返回 ACK 错误码；无流时学习噪声/控制返回错误；未知包忽略并计数；不静默降级。
+- **FR-019**: 系统 MUST 使用板载 4 个 LED（LED1 J14 / LED2 K14 / LED3 J18 / LED4 H18，PL Bank35，低电平点亮）表示状态：bit0 流激活、bit1 处理（EQ/人声/降噪有效）、bit2 KWS 就绪、bit3 注意/告警；`audio_npu` 的 `LEDS` 寄存器（0x000C）控制，完整 16 组合按 `contracts/npu-registers.md` 映射，状态变化后立即更新。
 
 ### Key Entities
 
@@ -112,6 +114,7 @@
 - **KwsResult**: 11 类概率/标签、置信度、VAD 与 sample_index。
 - **ModelSpec**: KWS 模型元数据（版本、训练/量化参数、层形状、qmul/shift、标签顺序、准确率）。
 - **BoardImage**: 新 XSA/bitstream/SDT、`.wic.xz`、`BOOT.BIN`、SHA256SUMS 组成的交付产物集合。
+- **LedState**: 4-bit 状态位（bit0 流、bit1 处理、bit2 KWS、bit3 注意），写入 `LEDS` 寄存器并映射到低有效 `led_n[3:0]`。
 
 ## Success Criteria
 
@@ -122,6 +125,7 @@
 - **SC-003**: KWS int8 测试集 top-1 ≥85%；PL 3 组向量 logits 与 Go 参考逐字一致；板端关键词结果 <300 ms 出现。
 - **SC-004**: 同时开启全部功能连续运行 10 分钟，板端单块处理平均 <3 ms、最大 <10 ms，客户端不崩溃；总估计延迟 ≤80 ms。
 - **SC-005**: 新镜像 `.wic.xz` + `BOOT.BIN` 在 SD 卡启动后无需手工操作即进入 `audio-noded.service`，PC 可 ping 通并开始流；托管 CI 绿、自托管硬件/镜像 workflow 产出并通过 SHA256 校验。
+- **SC-006**: 4 个 LED 上电全灭（0000）；开始流、开启 EQ/人声/降噪、启用 KWS、产生告警时分别点亮对应位，至少覆盖 0000、0001、0011、0101、0111、1111 六种组合并与 `LEDS` 寄存器一致。
 
 ## Assumptions
 

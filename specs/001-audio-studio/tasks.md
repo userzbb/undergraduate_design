@@ -138,6 +138,15 @@ New image boots without manual steps; CI green; hardware + image artifacts exist
 - [ ] T067 Release: tag/upload `audio-link.exe`, `.wic.xz`, `BOOT.BIN`, hardware XSA/SDT, `SHA256SUMS`; write release notes with exact hashes and limitations.
 - [ ] T068 After user approval, switch default branch to `audio-link` (or replace main per decision) and tag old main `archive/capture-project`; do not delete old history without explicit approval.
 
+## Phase 8: 4-LED Status Indicator (cross-cutting)
+
+- [ ] T069 [US1/US2] Board daemon: add `LEDS` register write in `internal/npu`/`cmd/audio-noded` (0x000C, bit0..3) and state→LED mapping (bit0 stream, bit1 processing active, bit2 KWS ready, bit3 attention/error) per `contracts/npu-registers.md` 2.1; unit tests for all 16 combinations/transitions; update STATUS/log as needed.
+- [ ] T070 [US3/US4] RTL/Vivado: add `LEDS` R/W register at 0x000C and `output logic [3:0] led_n = ~LEDS`; add XDC pins J14/K14/J18/H18 LVCMOS33 for `led_n[0..3]`; XSim check reset/low-active; no other PL IO.
+- [ ] T071 [US4] Board verification: observe LED patterns 0000/0001/0011/0101/0111/1111 and error patterns while toggling stream/EQ/vocal/denoise/KWS/errors; record in `artifacts/acceptance/leds.json` and `docs/acceptance.md`.
+- [ ] T072 Docs/UI: document LED table + active-low pins in `docs/board-setup.md`/`docs/acceptance.md`; optionally show the same 4-bit state in PC status page (computed from status/config) without protocol change.
+
+---
+
 ## Dependencies & Execution Order
 
 - Phase 1 (T001–T008) blocks all work.

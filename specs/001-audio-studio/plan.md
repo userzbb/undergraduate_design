@@ -26,7 +26,7 @@
 
 **Performance Goals**: 音频流 48 kHz/立体声/5 ms 块持续无欠载；板端单块处理平均 <3 ms、最大 <10 ms；PL KWS 推理 ≤20 ms；KWS 结果 <300 ms 出现；总估计延迟 ≤80 ms；10 分钟稳定
 
-**Constraints**: UDP `ZAS1`、固定采样格式、无 TCP 音频、无 PL 外部引脚/DMA/中断；AXI4-Lite `0x4000_0000` 64 KB；PL 资源 LUT ≤45k、FF ≤90k、BRAM ≤100/140、DSP ≤40/220；WNS ≥0；镜像需 `BOOT.BIN` 大写放 FAT 根；PHY 地址 3；`pl_ready`/`kws_ready` 状态必须如实上报
+**Constraints**: UDP `ZAS1`、固定采样格式、无 TCP 音频、 除 `led_n[3:0]` 外无 PL 外部引脚/DMA/中断；AXI4-Lite `0x4000_0000` 64 KB；`LEDS` 寄存器（0x000C）控制 4 个低电平点亮 LED（J14/K14/J18/H18，Bank35 LVCMOS33）；PL 资源 LUT ≤45k、FF ≤90k、BRAM ≤100/140、DSP ≤40/220；WNS ≥0；镜像需 `BOOT.BIN` 大写放 FAT 根；PHY 地址 3；`pl_ready`/`kws_ready` 状态必须如实上报
 
 **Scale/Scope**: 1 个 Windows 客户端 + 1 个板端守护进程 + 1 个 NPU RTL 核 + 1 个新板级镜像/CI；UI 6 个页面；协议 10 种包；模型 14.3 KB 权重/2.35M MAC
 
@@ -37,8 +37,9 @@
 - **Scope Honesty**: spec/plan/UI 明确 KWS 非 ASR、人声提取非 AI 分离、降噪非 AI；无虚假能力声明。PASS
 - **Evidence-First Gates**: 每阶段有可执行测试/证据路径（`go test`、`verify_model.py`、XSim、Vivado timing、`e2e-board.ps1`、`artifacts/acceptance/*.json`）。PASS
 - **Protocol Compatibility**: `contracts/udp-protocol.md` 固定包头/载荷/错误码/标签；黄金字节测试；无静默降级。PASS
-- **Hardware/Efficient Boundary**: 48 kHz DSP 留在 PS Go；PL 只放 KWS NPU，AXI4-Lite 无 DMA/中断；有性能测量门禁。PASS
+- **Hardware/Efficient Boundary**: 48 kHz DSP 留在 PS Go；PL 只放 KWS NPU + 4 LED 状态输出，AXI4-Lite 无 DMA/中断；有性能测量门禁。PASS
 - **Bit-Exact Model / Reproducible Factory**: 模型文件/测试向量/生成 SV 提交；XSim 与 Go/Python 逐字一致；新 XSA→SDT→机器→layer→image/boot 流程。PASS
+- **LED 状态**：4 个 PL Bank35 LED 低有效，`LEDS` 寄存器（0x000C）+ 16 组合映射在 `contracts/npu-registers.md` 2.1 固定；RTL/板端/验收均覆盖。PASS
 - **Fresh Project Isolation**: orphan 分支 `audio-link`，无旧项目源码/spec/驱动/Vivado；旧 main 保留归档。PASS
 
 无违规项，Complexity Tracking 无需填。
