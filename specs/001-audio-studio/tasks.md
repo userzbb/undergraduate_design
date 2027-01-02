@@ -52,9 +52,9 @@
 - [x] T032 [US3] Board ASR client: **10 s window / 2 s hop / 30 s timeout**; language auto/zh/en; optional vocal-fed (`ASRVocalSource` independent of playback vocal); `ASR_RESULT`; errors non-blocking (`internal/asr`, `internal/board`).
 - [x] T033 [US3] Local mode ASR windows 10 s/2 s + direct local URL; board/local shared service.
 - [x] T034 [US3] Client subtitles page: language preference (auto/zh/en), ASR switch, optional “先过滤伴奏再识别”, rolling UTF-8 subtitles, inline service state; model info.
-- [x] T035 [US3] Rolling transcript merge/dedupe for overlapping 10 s windows (Chinese/English) + tests (follow-up in progress on `audio-pc` until merged).
+- [x] T035 [US3] Rolling transcript merge/dedupe for overlapping 10 s windows (Chinese/English) + tests.
 - [x] T036 [US3] One-click local ASR service manager: configurable `asrDir` (no hardcoded path), folder validation, `uv run --project ... --frozen [--extra gpu]`, hidden console, `/health` polling, ring log, process-tree kill, exit cleanup; Wails methods/events.
-- [x] T037 [US3] Model selector: `large-v3` default, `large-v3-turbo`, `medium`, `small`, `base`, `tiny`; persisted; restart managed service; external hint (follow-up in progress on `audio-pc` until merged).
+- [x] T037 [US3] Model selector: `large-v3` default, `large-v3-turbo`, `medium`, `small`, `base`, `tiny`; persisted; restart managed service; external hint.
 - [x] T038 [US3] Non-blocking ASR regression: ASR down + vocal/EQ/denoise/playback still apply; no global error banner; stale error clears; tests.
 - [ ] T039 [US3] Real song zh/en lyrics test (e.g. user mp3), model A/B (`large-v3` vs turbo/medium), latency + completeness evidence; tune window if needed.
 
@@ -66,22 +66,22 @@
 - [x] T043 [US4] Yocto layer `linux/image/meta-audio`: `audio-noded` recipe/service, static IP 192.168.7.2/24, SSH public key, config, PHY-3 dtsi; no models/NPU.
 - [x] T044 [US4] Update `specs`/docs/README for final B architecture and LED map; ensure no stale KWS/NPU in requirements.
 - [ ] T045 [US4] Generate SDT from `audio_routed.xsa` + `audio-board.dtsi`, gen-machine-conf, add layer to Ubuntu EDF project; build `.wic.xz` + `BOOT.BIN` + `SHA256SUMS`.
-- [ ] T046 [US4] Flash SD, boot board, verify serial/U-Boot/Linux, static IP/SSH, `/dev/zmem` audio_ctrl and LED 16 combos; record evidence.
+- [ ] T046 [US4] Flash SD, boot board, verify serial/U-Boot/Linux, static IP/SSH, `/dev/mem` audio_ctrl and LED 16 combos; record evidence.
 - [ ] T047 [US4] Real board validation: LED states, UDP stream, board-mode local ASR (zh/en), spectrum, long-run/latency; compare board vs local audio quality.
 
 ## Phase 7: US5 — CI / 发布 / 下载文档 (P2)
 
-- [x] T048 [US5] Hosted Linux CI: `go vet`, `go test` (12 packages/173 tests), `npm ci && npm run build`, `uv run --project asr --frozen pytest -q` (84 tests).
+- [x] T048 [US5] Hosted Linux CI: `go vet`, `go test` (12 packages/202 tests), `npm ci && npm run build`, `uv run --project asr --frozen pytest -q` (84 tests).
 - [x] T049 [US5] Hosted Windows CI: Wails build + NSIS; artifact `audio-link-windows` (`audio-link.exe` + `audio-link-amd64-installer.exe`).
 - [x] T050 [US5] `release-client.yml`: tag `v*`/dispatch publishes exe/installer/SHA256SUMS to GitHub Release.
 - [x] T051 [US5] Self-hosted `build-hardware.yml` / `build-image.yml` with repo variables/runner labels, no hardcoded paths or run IDs.
 - [x] T052 [US5] `docs/ci.md`: generic `gh run list`/`gh run download`/`gh release download` for client/hardware/image/release; no hardcoded IDs; artifact extraction paths documented.
-- [ ] T053 [US5] Publish a client release tag (e.g. `v0.1.0`) after final model/window follow-up merge; verify release assets.
+- [ ] T053 [US5] Publish a client release tag (e.g. `v0.1.0`); verify release assets.
 - [ ] T054 [US5] Run self-hosted hardware/image workflows (or manual equivalents) and archive XSA/SDT/`.wic.xz`/`BOOT.BIN` hashes.
 
 ## Dependencies / order
 
-1. US1/US2 core stream/DSP/local/UI are implemented and merged in `audio-link`.
-2. US3 ASR service + board/local integration done; pending T035/T037/T039 follow-ups.
+1. US1/US2 core stream/DSP/local/UI are implemented and merged in `main`.
+2. US3 ASR service + board/local integration done; T039 real-song test pending.
 3. US4 PL done; T045–T047 image build/board verification are the main remaining deliverable.
-4. US5 CI client is green; final release after follow-up merges.
+4. US5 CI client is green; final release remains pending.
