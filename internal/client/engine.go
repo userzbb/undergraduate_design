@@ -78,6 +78,8 @@ type StatusFlags struct {
 	DenoiseActive bool `json:"denoiseActive"`
 	VocalActive   bool `json:"vocalActive"`
 	ASRActive     bool `json:"asrActive"`
+	HWReady       bool `json:"hwReady"`
+	HWActive      bool `json:"hwActive"`
 }
 
 func flagsFromStatus(s protocol.Status) StatusFlags {
@@ -90,6 +92,8 @@ func flagsFromStatus(s protocol.Status) StatusFlags {
 		DenoiseActive: s.HasFlag(protocol.FlagDenoiseActive),
 		VocalActive:   s.HasFlag(protocol.FlagVocalActive),
 		ASRActive:     s.HasFlag(protocol.FlagASRActive),
+		HWReady:       s.HasFlag(protocol.FlagHWReady),
+		HWActive:      s.HasFlag(protocol.FlagHWActive),
 	}
 }
 

@@ -25,7 +25,8 @@ export type IconName =
   | "reset"
   | "headphones"
   | "clock"
-  | "folder";
+  | "folder"
+  | "chip";
 
 const PATHS: Record<IconName, ReactNode> = {
   play: <path d="M7.5 4.8v14.4L19.5 12 7.5 4.8Z" fill="currentColor" stroke="none" />,
@@ -118,6 +119,13 @@ const PATHS: Record<IconName, ReactNode> = {
   folder: (
     <>
       <path d="M3.5 7a2 2 0 0 1 2-2h3.6l2 2.2h6.4a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-14a2 2 0 0 1-2-2V7Z" />
+    </>
+  ),
+  chip: (
+    <>
+      <rect x="6.5" y="6.5" width="11" height="11" rx="2" />
+      <rect x="9.5" y="9.5" width="5" height="5" rx="1" />
+      <path d="M9 3.5v3M12 3.5v3M15 3.5v3M9 17.5v3M12 17.5v3M15 17.5v3M3.5 9h3M3.5 12h3M3.5 15h3M17.5 9h3M17.5 12h3M17.5 15h3" />
     </>
   ),
 };

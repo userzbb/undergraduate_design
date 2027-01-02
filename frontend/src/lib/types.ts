@@ -43,6 +43,7 @@ export interface ConfigView {
   denoiseStrength: number;
   asr: boolean;
   asrVocalSource: boolean;
+  hwAccel: boolean;
   stages: StageView[] | null;
 }
 
@@ -61,6 +62,8 @@ export interface StatusFlags {
   denoiseActive: boolean;
   vocalActive: boolean;
   asrActive: boolean;
+  hwReady: boolean;
+  hwActive: boolean;
 }
 
 export interface StatusView {

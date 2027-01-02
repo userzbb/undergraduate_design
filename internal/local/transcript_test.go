@@ -25,6 +25,12 @@ func TestMergeTranscriptChinese(t *testing.T) {
 		{"empty next", "今天天气不错。", "   ", "今天天气不错。"},
 		{"empty prev", "", "今天天气不错。", "今天天气不错。"},
 		{"whitespace and comma noise", "我们 开始 播放，测试音频", "开始播放测试音频！很好", "我们 开始 播放，测试音频！很好"},
+		{"fuzzy overlap one differing char", "深夜都闭不了眼睛为何你明明懂了情。却又不敢靠近", "为何你明明懂了情却又不赶靠近。我就这一颗心", "深夜都闭不了眼睛为何你明明懂了情。却又不敢靠近。我就这一颗心"},
+		{"fuzzy overlap two differing chars", "第一段歌词我们开始播放测试音频", "我们开始播放测式音屏！新的内容", "第一段歌词我们开始播放测试音频！新的内容"},
+		{"repeated loop inside one window", "", "却又不敢靠近却又不敢靠近却又不敢靠近。", "却又不敢靠近。"},
+		{"repeated loop after previous text", "你好。", "我就这一颗心我就这一颗心。", "你好。我就这一颗心。"},
+		{"repeated loop keeps trailing punctuation", "", "我就这一颗心，我就这一颗心。", "我就这一颗心。"},
+		{"short repeats preserved", "", "哈哈哈，非常非常开心", "哈哈哈，非常非常开心"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -46,6 +52,8 @@ func TestMergeTranscriptEnglish(t *testing.T) {
 		{"next contained", "one two three four", "three four", "one two three four"},
 		{"no overlap appends with space", "Hello world.", "How are you?", "Hello world. How are you?"},
 		{"word case in overlap", "Hello World", "WORLD peace", "Hello World peace"},
+		{"fuzzy overlap one differing word", "hello there the quick brown fox jumps over the lazy dog", "the quick brown fox jumps over a lazy dog and runs away", "hello there the quick brown fox jumps over the lazy dog and runs away"},
+		{"fuzzy overlap two differing words", "baby we love to sing along with every song tonight", "we love to sing along with every sound tonight and dance", "baby we love to sing along with every song tonight and dance"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -99,6 +107,37 @@ func TestCapLiveTail(t *testing.T) {
 
 	if head, rest := CapLiveTail("短句", 96); head != "" || rest != "短句" {
 		t.Fatalf("short tail changed: %q / %q", head, rest)
+	}
+}
+
+func TestCaptionNearDuplicate(t *testing.T) {
+	if !captionsNearDuplicate(captionKey("深夜都闭不了眼睛为何你明明懂了情。"), captionKey("深夜都闭不了眼睛为何你明明懂了清")) {
+		t.Fatal("one-character variation should be a near duplicate")
+	}
+	if !captionsNearDuplicate(captionKey("为何你明明懂了情却又不敢靠近"), captionKey("你明明懂了情却又不敢靠近")) {
+		t.Fatal("contained shorter sentence should be a near duplicate")
+	}
+	if captionsNearDuplicate(captionKey("今天天气不错"), captionKey("我们开始播放")) {
+		t.Fatal("unrelated sentences must not be near duplicates")
+	}
+	if captionsNearDuplicate(captionKey("你好"), captionKey("你好啊")) {
+		t.Fatal("short captions must match exactly to dedupe")
+	}
+}
+
+func TestFinalSentenceNearDuplicateSuppressed(t *testing.T) {
+	eng := newEngine(t, nil)
+	eng.mu.Lock()
+	defer eng.mu.Unlock()
+	base := client.ASRRecord{Language: "zh"}
+	eng.appendFinalSentenceLocked(base, "深夜都闭不了眼睛为何你明明懂了情。", 0, 10000)
+	eng.appendFinalSentenceLocked(base, "深夜都闭不了眼睛为何你明明懂了清。", 2000, 12000)
+	eng.appendFinalSentenceLocked(base, "却又不敢靠近。", 2000, 12000)
+	if len(eng.asrHistory) != 2 {
+		t.Fatalf("history = %d records, want 2 (near duplicate dropped): %+v", len(eng.asrHistory), eng.asrHistory)
+	}
+	if eng.asrHistory[0].Text != "深夜都闭不了眼睛为何你明明懂了情。" || eng.asrHistory[1].Text != "却又不敢靠近。" {
+		t.Fatalf("unexpected history texts: %+v", eng.asrHistory)
 	}
 }
 

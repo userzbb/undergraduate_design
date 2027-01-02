@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { HwAccelBadge } from "../components/HwAccelBadge";
 import { Icon } from "../components/Icon";
 import { applyPresetToDraft } from "../lib/config";
 import { MAX_STAGES, STAGE_TYPES, type ConfigView, type StageView } from "../lib/types";
@@ -306,6 +307,7 @@ export function EqualizerPage() {
             </p>
           </div>
           <div className="card-head-side">
+            <HwAccelBadge state={state} requested={draft.hwAccel} algo="biquad EQ" />
             <span className="stage-count">
               {stages.length} / {MAX_STAGES}
             </span>

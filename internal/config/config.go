@@ -29,6 +29,7 @@ type ConfigView struct {
 	DenoiseStrength int         `json:"denoiseStrength"`
 	ASR             bool        `json:"asr"`
 	ASRVocalSource  bool        `json:"asrVocalSource"`
+	HWAccel         bool        `json:"hwAccel"`
 	Stages          []StageView `json:"stages"`
 }
 
@@ -94,6 +95,7 @@ func ViewFromProtocol(c protocol.Config, preset string) ConfigView {
 		DenoiseStrength: int(c.DenoiseStrength),
 		ASR:             c.ASREnabled,
 		ASRVocalSource:  c.ASRVocalSource,
+		HWAccel:         c.HWAccel,
 		Stages:          stageViewsFromProtocol(c.Stages),
 	}
 }
@@ -125,6 +127,7 @@ func (v ConfigView) ToProtocol(noiseLearn bool) (protocol.Config, error) {
 		DenoiseEnabled:  v.Denoise,
 		ASREnabled:      v.ASR,
 		ASRVocalSource:  v.ASRVocalSource,
+		HWAccel:         v.HWAccel,
 		DenoiseStrength: uint8(v.DenoiseStrength),
 		NoiseLearn:      noiseLearn,
 	}

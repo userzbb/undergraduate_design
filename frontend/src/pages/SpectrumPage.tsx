@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
+import { HwAccelBadge } from "../components/HwAccelBadge";
 import { Icon } from "../components/Icon";
 import { Kv, KvGrid } from "../components/Kv";
 import {
@@ -80,6 +81,7 @@ export function SpectrumPage() {
             </p>
           </div>
           <div className="card-head-side">
+            <HwAccelBadge state={state} requested={state.config.hwAccel} algo="频谱 FFT" />
             <span className="badge badge-neutral">512 bins · 46.875 Hz/bin</span>
           </div>
         </div>

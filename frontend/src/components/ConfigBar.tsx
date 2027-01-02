@@ -2,7 +2,7 @@ import { useAudio } from "../state/AudioContext";
 import { ACK_STATUS_TEXT } from "../lib/types";
 import type { PageId } from "../state/pages";
 
-const CONFIG_PAGES: ReadonlyArray<PageId> = ["equalizer", "voice", "lyrics"];
+const CONFIG_PAGES: ReadonlyArray<PageId> = ["equalizer", "voice", "lyrics", "hardware"];
 
 // Docked status/action row shown below the scroll area on pages that edit
 // the configuration draft. It is a normal flex row of .main (not an overlay):
@@ -45,7 +45,8 @@ export function ConfigBar({ page }: { page: PageId }) {
       !draft.vocal &&
       !draft.denoise &&
       !draft.asr &&
-      !draft.asrVocalSource;
+      !draft.asrVocalSource &&
+      !draft.hwAccel;
     text = isBypass
       ? "当前为默认旁路配置"
       : `预设“${presetName}”已保存，开始播放时生效`;

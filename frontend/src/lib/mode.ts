@@ -70,6 +70,34 @@ export function localAsrTone(health: LocalASRHealth): "neutral" | "green" | "red
   return health.ok ? "green" : "red";
 }
 
+export interface HwAccelStatus {
+  tone: "neutral" | "accent" | "green" | "amber";
+  label: string;
+}
+
+// Board PL DSP hardware-acceleration state from STATUS flags.
+// FlagHWReady/FlagHWActive are absent on older board firmware: missing bits
+// mean CPU fallback, never an error. `requested` is whether the user enabled
+// hwAccel in the config/draft.
+export function hwAccelStatus(state: UIState | null, requested: boolean): HwAccelStatus {
+  if (!state || state.mode === "local") {
+    return { tone: "neutral", label: "本地模式不适用（无板端 Zynq PL）" };
+  }
+  if (!requested) {
+    // A stale/partial status must not claim acceleration the user did not ask for.
+    return state.haveStatus && state.statusFlags.hwReady
+      ? { tone: "neutral", label: "Zynq PL 就绪（硬件加速未启用）" }
+      : { tone: "neutral", label: "未启用（Zynq PS CPU 处理）" };
+  }
+  if (!state.haveStatus) {
+    return { tone: "neutral", label: "已启用，等待板端 Zynq PL" };
+  }
+  const flags = state.statusFlags;
+  if (flags.hwActive) return { tone: "green", label: "Zynq PL 硬件加速中" };
+  if (flags.hwReady) return { tone: "accent", label: "已启用，等待板端 Zynq PL" };
+  return { tone: "amber", label: "CPU 回退（Zynq PS 处理器处理）" };
+}
+
 // Whether the ASR service that this mode depends on is ready. Local mode
 // calls the PC-local service directly; board mode depends on the board's
 // ASR readiness flag from STATUS. null means "unknown / not checked yet".
