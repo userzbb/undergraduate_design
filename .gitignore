@@ -1,0 +1,55 @@
+# Build outputs and local caches
+/build/
+/dist/
+/artifacts/raw/
+/samples/out/
+*.exe
+*.dll
+*.so
+*.dSYM/
+*.wic
+*.wic.*
+BOOT.BIN
+boot.bin
+*.xsa
+*.bit
+*.dcp
+*.log
+*.jou
+*.str
+hs_err_pid*
+vivado_featurestore.json
+
+# Go / frontend / Python
+*.o
+*.a
+*.py[cod]
+__pycache__/
+.venv/
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/wailsjs/
+build/bin/
+
+# ML data (large datasets not committed)
+ml/data/
+ml/.cache/
+*.wav.tmp
+
+# Local config/secrets (never commit)
+.env
+*.pem
+id_ed25519
+id_rsa
+
+# Ignore every root dot-entry except .gitignore, .github, .omp and .specify.
+# .omp keeps its commands tracked but ignores local skills/state/cache.
+/.*
+!/.gitignore
+!/.github/
+!/.omp/
+!/.specify/
+/.omp/skills/
+/.omp/state/
+/.omp/cache/
