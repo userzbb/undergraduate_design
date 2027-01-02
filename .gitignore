@@ -6,10 +6,21 @@
 /NA/
 /.srcs/
 /.Xil/
-/.agents/
-/.omp/skills/
-/.claude/
 /thesis/
+
+# Ignore every root dot-entry except .gitignore, .github, .omp and .specify.
+/.*
+!/.gitignore
+!/.github/
+!/.omp/
+!/.specify/
+/.omp/skills/
+/.omp/state/
+/.omp/cache/
+
+# Local Orca worktrees created inside this checkout
+/audio-*/
+/real-input-product/
 
 # Ross scratch outputs. Keep the reviewed hardware specification and IP intent.
 /specs/*/hardware/*
