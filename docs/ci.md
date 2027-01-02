@@ -8,6 +8,19 @@
 - 编译并运行 `tests/test_window.c`（`-Wall -Wextra -Werror`）。
 - 编译 `tests/test_terminal.c`，防止实板回归程序语法/头文件退化（不执行，需要 `/dev/zcap0`）。
 
+## 什么时候需要 Vivado
+
+只有重建 PL 硬件（`hardware/` 下的 RTL、块设计 Tcl、约束、地址映射/IRQ）时才需要 Vivado：走 `Build hardware bitstream (self-hosted Windows)`（Windows + Vivado 2026.2，见第 3 节）。其余都不需要 Vivado：
+
+| 改动 | 要跑的 workflow / CI | 需要 Vivado |
+|---|---|---|
+| `hardware/` RTL、`hardware/bd/` 块设计、约束 | 先 `Build hardware bitstream`（Windows）→ 再 `Build EDF image` 并填 `hardware_run_id` | 是（仅硬件 workflow） |
+| `linux/driver/`（如 `zcap.c`）、`linux/app/`、`linux/image/`（meta-zcap、设备树片段、静态 IP/SSH） | `Build EDF image`（`ref` 指向分支/PR；PL 不变时 `hardware_run_id` 留空） | 否 |
+| `host/`、`tests/`、`scripts/`、`docs/` | 托管 CI（`ci.yml`，push/PR 自动跑） | 否 |
+| 只需本地 RTL 仿真（XSim） | 本地 `scripts/simulate.py`（不在 CI 里） | 是（Windows 本机） |
+
+判断规则：**PL bitstream / XSA / SDT 变了 → 需要 Vivado 重新生成硬件；只改软件、驱动、镜像配置 → 只用 Ubuntu EDF 的 `bitbake`。**
+
 ## 2. 自托管 runner：构建 `.wic` 与 `boot.bin`
 
 `.github/workflows/build-image.yml` 在已初始化 AMD EDF 2026.2 的 Ubuntu 构建机上运行，**不需要 Vivado**（硬件 SDT 由 Windows 硬件 workflow 的 `zcap-sdt` artifact 提供，或复用 Ubuntu 上已有 `sdt-boot`）。runner 需要以下标签：
