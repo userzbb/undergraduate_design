@@ -13,7 +13,7 @@ import {
 } from "../lib/format";
 import { deriveLeds } from "../lib/leds";
 import { asrServiceBadge, isStreamActive, localAsrTone } from "../lib/mode";
-import { ACK_STATUS_TEXT, type RunMode, type StatusFlags, type UIState } from "../lib/types";
+import { ACK_STATUS_TEXT, ASR_MODEL_OPTIONS, type RunMode, type StatusFlags, type UIState } from "../lib/types";
 import { useAudio } from "../state/AudioContext";
 
 const FLAG_ITEMS: ReadonlyArray<{ key: keyof StatusFlags; label: string }> = [
@@ -112,6 +112,7 @@ export function DiagnosticsPage() {
     setBoardAddress,
     setMode,
     setLocalASRURL,
+    setAsrModel,
     checkLocalASR,
     resetSettings,
     startLocalASR,
@@ -153,6 +154,8 @@ export function DiagnosticsPage() {
   const svc = state.asrService;
   const svcRunning = svc.state === "starting" || svc.state === "ready";
   const svcBadge = asrServiceBadge(svc);
+  const svcModel = svc.model || state.asrModel;
+  const externalSvc = svc.state === "stopped" && state.localAsr.ok;
   const svcBusy = busy === "asrServiceStart" || busy === "asrServiceStop";
   const folderBusy = busy === "asrPick" || busy === "asrSave";
   const asrDirDirty = asrDirDraft.trim() !== svc.asrDir;
@@ -247,7 +250,7 @@ export function DiagnosticsPage() {
             </h2>
             <p className="card-desc">
               {local
-                ? "本地模式直接调用该服务：每 1 秒取最近 3 秒音频 POST 到 /v1/transcribe。"
+                ? "本地模式直接调用该服务：每 2 秒取最近 10 秒音频 POST 到 /v1/transcribe（10 秒窗、2 秒步进，重叠文本自动合并去重）。"
                 : "板卡模式下由板端通过 --asr-url 调用同一个本机 ASR 服务；这里仅显示客户端保存的本地模式地址与本机服务健康状态。"}
             </p>
           </div>
@@ -281,9 +284,10 @@ export function DiagnosticsPage() {
                       <>
                         由客户端在所选文件夹中执行{" "}
                         <span className="code-inline">
-                          uv run --project &lt;asr&gt; --frozen python server.py --host 0.0.0.0 --port {svc.port}
+                          uv run --project &lt;asr&gt; --frozen python server.py --model {svcModel} --host 0.0.0.0 --port{" "}
+                          {svc.port}
                         </span>
-                        （项目声明 gpu extra 时追加 --extra gpu）；首次加载模型可能需要 10–20 秒，关闭窗口时会自动停止。
+                        （项目声明 gpu extra 时追加 --extra gpu）；首次加载 {svcModel} 模型可能需要 10–20 秒，关闭窗口时会自动停止。
                       </>
                     )}
                   </span>
@@ -329,6 +333,41 @@ export function DiagnosticsPage() {
                 {svcLog.join("\n")}
               </pre>
             )}
+            <div className="asr-model-row">
+              <div className="option-text">
+                <span className="option-label">识别模型</span>
+                <span className="option-desc">
+                  large-v3 最准确，large-v3-turbo 更快。切换后立即保存到设置；若客户端管理的 ASR 服务正在运行，会自动用新模型重启（短暂显示“启动中”）；外部运行的服务需手动以{" "}
+                  <span className="code-inline">--model &lt;model&gt;</span> 重启后生效。
+                </span>
+                {externalSvc && (
+                  <span className="asr-external-hint">
+                    <Icon name="info" size={13} />
+                    <span>
+                      检测到外部运行的本机 ASR 服务：模型切换只保存设置，请用{" "}
+                      <span className="mono">--model {state.asrModel}</span> 手动重启该服务后生效。
+                    </span>
+                  </span>
+                )}
+              </div>
+              <div className="select-wrap asr-model-select">
+                <select
+                  className="select"
+                  aria-label="ASR 识别模型"
+                  value={state.asrModel}
+                  disabled={busy === "asrModel" || svc.state === "starting"}
+                  onChange={(e) => void setAsrModel(e.target.value)}
+                  title={svc.state === "starting" ? "服务启动中，稍后可切换模型" : "识别模型（保存到设置）"}
+                >
+                  {ASR_MODEL_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <Icon name="chevronDown" size={13} className="select-chevron" />
+              </div>
+            </div>
           </div>
 
           <hr className="card-divider" />

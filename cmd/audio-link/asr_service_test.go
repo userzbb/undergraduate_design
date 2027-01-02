@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -54,13 +55,13 @@ func runASRHelper(mode string) {
 	}
 }
 
-func helperCmd(t *testing.T, mode string, extraEnv ...string) func(string) (*exec.Cmd, error) {
+func helperCmd(t *testing.T, mode string, extraEnv ...string) func(string, string) (*exec.Cmd, error) {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatalf("os.Executable: %v", err)
 	}
-	return func(dir string) (*exec.Cmd, error) {
+	return func(dir, model string) (*exec.Cmd, error) {
 		cmd := exec.Command(exe)
 		cmd.Env = append(os.Environ(), "AUDIO_LINK_ASR_HELPER="+mode)
 		cmd.Env = append(cmd.Env, extraEnv...)
@@ -132,7 +133,7 @@ func TestASRServiceStartReadyStop(t *testing.T) {
 		onChange:     func() { changes.Add(1) },
 	})
 
-	if err := m.Start(dir, 8765); err != nil {
+	if err := m.Start(dir, "large-v3", 8765); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	waitFor(t, "ready state", 3*time.Second, func() bool {
@@ -150,7 +151,7 @@ func TestASRServiceStartReadyStop(t *testing.T) {
 		t.Fatalf("onChange calls = %d, want >= 2 (starting, ready)", changes.Load())
 	}
 	// Starting again while running is rejected.
-	if err := m.Start(dir, 8765); err == nil {
+	if err := m.Start(dir, "large-v3", 8765); err == nil {
 		t.Fatal("Start while ready succeeded")
 	}
 
@@ -164,7 +165,7 @@ func TestASRServiceStartReadyStop(t *testing.T) {
 	waitFor(t, "helper process exit", 2*time.Second, func() bool { return !testProcessAlive(pid) })
 
 	// A second start/stop cycle proves process resources were released.
-	if err := m.Start(dir, 8765); err != nil {
+	if err := m.Start(dir, "large-v3", 8765); err != nil {
 		t.Fatalf("second Start: %v", err)
 	}
 	waitFor(t, "second ready", 3*time.Second, func() bool { return m.Snapshot().State == asrStateReady })
@@ -186,7 +187,7 @@ func TestASRServiceStopKillsProcessTree(t *testing.T) {
 		readyTimeout: 3 * time.Second,
 		probeTimeout: 600 * time.Millisecond,
 	})
-	if err := m.Start(dir, 8765); err != nil {
+	if err := m.Start(dir, "large-v3", 8765); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	waitFor(t, "ready", 3*time.Second, func() bool { return m.Snapshot().State == asrStateReady })
@@ -225,7 +226,7 @@ func TestASRServiceHealthTimeoutKillsProcess(t *testing.T) {
 		readyTimeout: 120 * time.Millisecond,
 		probeTimeout: 300 * time.Millisecond,
 	})
-	if err := m.Start(dir, 8765); err != nil {
+	if err := m.Start(dir, "large-v3", 8765); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	pid := m.Snapshot().PID
@@ -262,7 +263,7 @@ func TestASRServiceEarlyExitReportsErrorWithLog(t *testing.T) {
 		readyTimeout: 2 * time.Second,
 		probeTimeout: 300 * time.Millisecond,
 	})
-	if err := m.Start(dir, 8765); err != nil {
+	if err := m.Start(dir, "large-v3", 8765); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	waitFor(t, "error state from early exit", 3*time.Second, func() bool {
@@ -290,7 +291,7 @@ func TestASRServiceStartErrors(t *testing.T) {
 
 	// Missing/invalid folder is rejected before any process starts.
 	m := newASRServiceManager(asrServiceOptions{buildCmd: helperCmd(t, "run")})
-	if err := m.Start(t.TempDir(), 8765); err == nil || !strings.Contains(err.Error(), "缺少") {
+	if err := m.Start(t.TempDir(), "large-v3", 8765); err == nil || !strings.Contains(err.Error(), "缺少") {
 		t.Fatalf("invalid dir err = %v", err)
 	}
 	if snap := m.Snapshot(); snap.State != asrStateError || snap.PID != 0 {
@@ -300,15 +301,59 @@ func TestASRServiceStartErrors(t *testing.T) {
 	// A build failure (e.g. uv not on PATH) surfaces as a clear error state.
 	dir := makeASRProjectDir(t)
 	m2 := newASRServiceManager(asrServiceOptions{
-		buildCmd: func(string) (*exec.Cmd, error) {
+		buildCmd: func(string, string) (*exec.Cmd, error) {
 			return nil, fmt.Errorf("未找到 uv：请先安装 uv 并加入 PATH")
 		},
 		healthBase: func() string { return srv.URL },
 	})
-	if err := m2.Start(dir, 8765); err == nil || !strings.Contains(err.Error(), "uv") {
+	if err := m2.Start(dir, "large-v3", 8765); err == nil || !strings.Contains(err.Error(), "uv") {
 		t.Fatalf("missing uv err = %v", err)
 	}
 	if snap := m2.Snapshot(); snap.State != asrStateError || !strings.Contains(snap.Message, "uv") {
 		t.Fatalf("state after build failure = %+v", snap)
+	}
+}
+
+func TestASRServicePassesSelectedModelToCommand(t *testing.T) {
+	healthy := &atomic.Bool{}
+	healthy.Store(true)
+	health := newTestHealthServer(t, healthy)
+	dir := makeASRProjectDir(t)
+	base := helperCmd(t, "run")
+	var mu sync.Mutex
+	var models []string
+	m := newASRServiceManager(asrServiceOptions{
+		buildCmd: func(d, model string) (*exec.Cmd, error) {
+			mu.Lock()
+			models = append(models, model)
+			mu.Unlock()
+			return base(d, model)
+		},
+		healthBase:   func() string { return health.URL },
+		pollInterval: 15 * time.Millisecond,
+		readyTimeout: 3 * time.Second,
+		probeTimeout: 600 * time.Millisecond,
+	})
+	t.Cleanup(func() { _ = m.Stop() })
+
+	if err := m.Start(dir, "small", 8765); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitFor(t, "ready with small", 3*time.Second, func() bool { return m.Snapshot().State == asrStateReady })
+	if err := m.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if err := m.Start(dir, "large-v3-turbo", 8765); err != nil {
+		t.Fatalf("second Start: %v", err)
+	}
+	waitFor(t, "ready with turbo", 3*time.Second, func() bool { return m.Snapshot().State == asrStateReady })
+	if err := m.Stop(); err != nil {
+		t.Fatalf("second Stop: %v", err)
+	}
+	mu.Lock()
+	got := append([]string(nil), models...)
+	mu.Unlock()
+	if len(got) != 2 || got[0] != "small" || got[1] != "large-v3-turbo" {
+		t.Fatalf("models passed to command = %v, want [small large-v3-turbo]", got)
 	}
 }

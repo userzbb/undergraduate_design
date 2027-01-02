@@ -5,6 +5,7 @@
 
 import type {
   ASRLanguage,
+  ASRModel,
   ASRRecord,
   ASRServiceState,
   ConfigView,
@@ -13,9 +14,11 @@ import type {
   StageView,
   UIState,
 } from "./types";
+import { ASR_MODEL_OPTIONS } from "./types";
 import { SPECTRUM_BINS } from "./format";
 import { cloneConfig } from "./config";
 import type { Backend } from "./bridge";
+import { capLiveTail, captionKey, mergeTranscript, pendingTranscript, splitSentences } from "./transcript";
 
 const PREVIEW_LOCAL_ASR = "http://127.0.0.1:8765";
 const PREVIEW_SETTINGS_KEY = "audio-link:previewSettings";
@@ -30,8 +33,13 @@ interface PreviewSettings {
   board: string;
   localAsrUrl: string;
   asrDir: string;
+  asrModel: ASRModel;
   asrLanguage: ASRLanguage;
   config: ConfigView;
+}
+
+function isASRModel(value: unknown): value is ASRModel {
+  return typeof value === "string" && ASR_MODEL_OPTIONS.some((o) => o.value === value);
 }
 
 // Preview-only folder validation: the browser cannot inspect the filesystem,
@@ -109,6 +117,7 @@ function loadPreviewSettings(): PreviewSettings | null {
         ? obj.localAsrUrl
         : PREVIEW_LOCAL_ASR;
     const asrDir = typeof obj.asrDir === "string" && isPreviewASRDir(obj.asrDir) ? obj.asrDir.trim() : "";
+    const asrModel: ASRModel = isASRModel(obj.asrModel) ? obj.asrModel : "large-v3";
     const lang: ASRLanguage = obj.asrLanguage === "zh" || obj.asrLanguage === "en" ? obj.asrLanguage : "auto";
     return {
       version: PREVIEW_SETTINGS_VERSION,
@@ -116,6 +125,7 @@ function loadPreviewSettings(): PreviewSettings | null {
       board,
       localAsrUrl,
       asrDir,
+      asrModel,
       asrLanguage: lang,
       config: sanitizePreviewConfig(obj.config),
     };
@@ -180,6 +190,12 @@ export function createPreviewBackend(): Backend {
   let learnTimer: number | null = null;
   let asrEvery = 0;
   let asrSeq = 0;
+  // Rolling transcript state mirroring internal/local/engine.go.
+  let rollText = "";
+  let emittedText = "";
+  let liveSeq = 0;
+  let recentFinalKeys: string[] = [];
+  let asrWindowIndex = 0;
   let noiseProfile: number[] = new Array<number>(SPECTRUM_BINS).fill(0);
   let serviceTimer: number | null = null;
   const asrServiceListeners = new Set<(svc: ASRServiceState) => void>();
@@ -201,9 +217,11 @@ export function createPreviewBackend(): Backend {
       localUrl: PREVIEW_LOCAL_ASR,
       boardUrl: "http://192.168.1.23:8765",
       port: 8765,
+      model: "large-v3",
       pid: 0,
       logTail: [],
     },
+    asrModel: "large-v3",
     session: 0,
     phase: "idle",
     connected: false,
@@ -317,7 +335,13 @@ export function createPreviewBackend(): Backend {
     state.board = restored.board;
     state.localAsrUrl = restored.localAsrUrl;
     state.localAsr = { url: restored.localAsrUrl, ok: false, checked: false, message: "", latencyMs: 0 };
-    state.asrService = { ...state.asrService, asrDir: restored.asrDir, configured: isPreviewASRDir(restored.asrDir) };
+    state.asrService = {
+      ...state.asrService,
+      asrDir: restored.asrDir,
+      configured: isPreviewASRDir(restored.asrDir),
+      model: restored.asrModel,
+    };
+    state.asrModel = restored.asrModel;
     state.asrLanguage = restored.asrLanguage;
     state.config = cloneConfig(restored.config);
   }
@@ -330,6 +354,7 @@ export function createPreviewBackend(): Backend {
         board: state.board,
         localAsrUrl: state.localAsrUrl,
         asrDir: state.asrService.asrDir,
+        asrModel: state.asrModel,
         asrLanguage: state.asrLanguage === "zh" || state.asrLanguage === "en" ? state.asrLanguage : "auto",
         config: cloneConfig(state.config),
       };
@@ -402,30 +427,123 @@ export function createPreviewBackend(): Backend {
     return out;
   };
 
-  const pushASR = (nowMs: number) => {
-    const windowMs = 3000;
-    const end = Math.max(windowMs, state.inputBlocksSent * 5);
-    const start = end - windowMs;
-    const lang: "zh" | "en" =
-      state.asrLanguage === "zh" ? "zh" : state.asrLanguage === "en" ? "en" : asrSeq % 3 === 2 ? "en" : "zh";
-    const empty = asrSeq > 0 && asrSeq % 6 === 5;
-    const text = empty ? "" : SENTENCES[lang][asrSeq % SENTENCES[lang].length];
-    const rec: ASRRecord = {
+  const resetASRRolling = () => {
+    rollText = "";
+    emittedText = "";
+    liveSeq = 0;
+    recentFinalKeys = [];
+    asrWindowIndex = 0;
+  };
+
+  const appendASRRecord = (rec: ASRRecord) => {
+    const hist = [...(state.asrHistory ?? []), rec];
+    state.asrHistory = hist.slice(-20);
+    state.asr = rec;
+    state.haveASR = true;
+  };
+
+  const finalSentence = (text: string, lang: "zh" | "en", nowMs: number, startMs: number, endMs: number) => {
+    const key = captionKey(text);
+    if (key === "" || recentFinalKeys.includes(key)) return;
+    recentFinalKeys = [...recentFinalKeys, key].slice(-32);
+    appendASRRecord({
       resultSeq: ++asrSeq,
-      windowStartMs: start,
-      windowEndMs: end,
+      windowStartMs: startMs,
+      windowEndMs: endMs,
       textLen: text.length,
-      status: empty ? 2 : 0,
+      status: 0,
       flags: 1,
       final: true,
       language: lang,
       text,
       atMs: nowMs,
-    };
-    state.asr = rec;
-    state.haveASR = true;
-    const hist = [...(state.asrHistory ?? []), rec];
-    state.asrHistory = hist.slice(-20);
+    });
+  };
+
+  const removeLiveRecord = () => {
+    if (liveSeq === 0) return;
+    state.asrHistory = (state.asrHistory ?? []).filter((r) => r.resultSeq !== liveSeq);
+    liveSeq = 0;
+  };
+
+  // Simulates one 10 s window every 2 s (8 s overlap): each window repeats the
+  // previous sentence and adds the next one, so the preview exercises the same
+  // rolling merge/dedupe as the local engine. Every 7th window is a simulated
+  // silence window and leaves the last caption untouched.
+  const pushASR = (nowMs: number) => {
+    const lang: "zh" | "en" = state.asrLanguage === "en" ? "en" : "zh";
+    const pool = SENTENCES[lang];
+    const idx = asrWindowIndex++;
+    if (idx > 0 && idx % 7 === 6) return;
+    const start = idx * 2000;
+    const end = start + 10000;
+    const cur = pool[idx % pool.length];
+    const prevSent = idx === 0 ? "" : pool[(idx - 1) % pool.length];
+    const text = prevSent === "" ? cur : lang === "en" ? `${prevSent} ${cur}` : `${prevSent}${cur}`;
+    const merged = mergeTranscript(rollText, text);
+    if (merged === "") return;
+    const rest = pendingTranscript(emittedText, merged);
+    const split = splitSentences(rest);
+    const complete = rest.slice(0, split.tailStart).trim();
+    let tail = split.tail;
+    let emittedLen = merged.length - rest.length + split.tailStart;
+    if (complete !== "") {
+      removeLiveRecord();
+      for (const s of split.sentences) finalSentence(s, lang, nowMs, start, end);
+    }
+    if (tail !== "") {
+      const capped = capLiveTail(tail, 96);
+      if (capped.head !== "") {
+        if (complete === "") removeLiveRecord();
+        finalSentence(capped.head, lang, nowMs, start, end);
+        tail = capped.rest;
+        if (tail === "") emittedLen = merged.length;
+        else {
+          const at = merged.lastIndexOf(tail);
+          emittedLen = at >= 0 ? at : merged.length - tail.length;
+        }
+      }
+    }
+    if (tail !== "") {
+      const hist = state.asrHistory ?? [];
+      const liveIdx = liveSeq === 0 ? -1 : hist.findIndex((r) => r.resultSeq === liveSeq);
+      if (liveIdx >= 0) {
+        const rec: ASRRecord = {
+          ...hist[liveIdx],
+          text: tail,
+          textLen: tail.length,
+          windowEndMs: Math.max(hist[liveIdx].windowEndMs, end),
+          atMs: nowMs,
+        };
+        const copy = [...hist];
+        copy[liveIdx] = rec;
+        state.asrHistory = copy;
+        state.asr = rec;
+        state.haveASR = true;
+      } else {
+        liveSeq = ++asrSeq;
+        appendASRRecord({
+          resultSeq: liveSeq,
+          windowStartMs: start,
+          windowEndMs: end,
+          textLen: tail.length,
+          status: 0,
+          flags: 1,
+          final: true,
+          language: lang,
+          text: tail,
+          atMs: nowMs,
+        });
+      }
+    }
+    emittedText = merged.slice(0, Math.min(emittedLen, merged.length));
+    if (merged.length > 900) {
+      const cut = merged.length - 450;
+      rollText = merged.slice(cut);
+      emittedText = emittedText.length > cut ? emittedText.slice(cut) : "";
+    } else {
+      rollText = merged;
+    }
     state.statusFlags.asrActive = true;
   };
 
@@ -505,7 +623,7 @@ export function createPreviewBackend(): Backend {
 
     if (state.phase === "streaming" && state.config.asr && state.statusFlags.asrReady) {
       asrEvery++;
-      if (asrEvery >= 44) {
+      if (asrEvery >= 40) { // 2 s hop of the 10 s rolling window
         asrEvery = 0;
         pushASR(now);
       }
@@ -526,6 +644,43 @@ export function createPreviewBackend(): Backend {
       }, 450);
     }
     emit();
+  };
+
+  // beginPreviewServiceStart simulates spawning the managed ASR process: the
+  // state goes starting → ready after a short model-load delay.
+  const beginPreviewServiceStart = (message: string, model: string) => {
+    if (serviceTimer !== null) {
+      window.clearTimeout(serviceTimer);
+      serviceTimer = null;
+    }
+    state.asrService = {
+      ...state.asrService,
+      state: "starting",
+      model,
+      message,
+      pid: 4321,
+      logTail: [
+        `[preview] uv run --project <asr> --frozen python server.py --model ${model} --host 0.0.0.0 --port 8765`,
+        "[preview] loading model…",
+      ],
+    };
+    previewHealth();
+    emit();
+    emitASRService();
+    serviceTimer = window.setTimeout(() => {
+      serviceTimer = null;
+      if (state.asrService.state !== "starting") return;
+      state.asrService = {
+        ...state.asrService,
+        state: "ready",
+        message: "本机 ASR 服务已就绪",
+        logTail: [...(state.asrService.logTail ?? []), "[preview] Uvicorn running on http://0.0.0.0:8765"],
+      };
+      state.notice = "本机 ASR 服务已就绪";
+      previewHealth();
+      emit();
+      emitASRService();
+    }, 1300);
   };
 
   const startTimer = () => {
@@ -549,7 +704,7 @@ export function createPreviewBackend(): Backend {
     if (url === PREVIEW_LOCAL_ASR) {
       if (svc.state === "ready") {
         ok = true;
-        message = "模型 fake-whisper · cpu";
+        message = `模型 ${state.asrModel} · cpu`;
       } else if (svc.state === "starting") {
         message = "本机 ASR 服务启动中，请稍候…";
       } else if (svc.state === "error") {
@@ -650,6 +805,8 @@ export function createPreviewBackend(): Backend {
         logTail: [],
       };
       state.asrLanguage = "auto";
+      state.asrModel = "large-v3";
+      state.asrService = { ...state.asrService, model: "large-v3" };
       state.config = defaultPreviewConfig();
       state.connected = false;
       previewHealth();
@@ -685,38 +842,39 @@ export function createPreviewBackend(): Backend {
         );
       }
       if (state.asrService.state === "starting" || state.asrService.state === "ready") return;
-      if (serviceTimer !== null) {
-        window.clearTimeout(serviceTimer);
-        serviceTimer = null;
+      beginPreviewServiceStart(`正在启动本机 ASR 服务（模型 ${state.asrModel}）…`, state.asrModel);
+      state.notice = `正在启动本机 ASR 服务（模型 ${state.asrModel}）…`;
+    },
+
+    async setASRModel(model: string) {
+      if (!isASRModel(model)) {
+        throw new Error(`不支持的 ASR 模型 "${model}"（可选：large-v3、large-v3-turbo、medium、small、base、tiny）`);
       }
-      state.asrService = {
-        ...state.asrService,
-        state: "starting",
-        message: "正在启动本机 ASR 服务，首次加载模型可能需要 10–20 秒…",
-        pid: 4321,
-        logTail: [
-          "[preview] uv run --project <asr> --frozen python server.py --host 0.0.0.0 --port 8765",
-          "[preview] loading model…",
-        ],
-      };
-      state.notice = "正在启动本机 ASR 服务…";
-      previewHealth();
-      emit();
-      emitASRService();
-      serviceTimer = window.setTimeout(() => {
-        serviceTimer = null;
-        if (state.asrService.state !== "starting") return;
-        state.asrService = {
-          ...state.asrService,
-          state: "ready",
-          message: "本机 ASR 服务已就绪",
-          logTail: [...(state.asrService.logTail ?? []), "[preview] Uvicorn running on http://0.0.0.0:8765"],
-        };
-        state.notice = "本机 ASR 服务已就绪";
-        previewHealth();
+      if (state.asrModel === model) return;
+      const running = state.asrService.state === "starting" || state.asrService.state === "ready";
+      state.asrModel = model;
+      state.asrService = { ...state.asrService, model };
+      persistPreviewSettings();
+      if (!running) {
+        state.notice = state.asrService.configured
+          ? `已保存 ASR 模型 ${model}，下次启动本机 ASR 服务时生效`
+          : `已保存 ASR 模型 ${model}`;
         emit();
         emitASRService();
-      }, 1300);
+        return;
+      }
+      // Restart the simulated managed service with the new model.
+      if (state.asrService.state === "starting") {
+        // A start is already in flight: restart it with the new model.
+        if (serviceTimer !== null) {
+          window.clearTimeout(serviceTimer);
+          serviceTimer = null;
+        }
+      }
+      asrEvery = 0;
+      resetASRRolling();
+      state.notice = `正在用模型 ${model} 重启本机 ASR 服务…`;
+      beginPreviewServiceStart(`正在启动本机 ASR 服务（模型 ${model}），首次加载模型可能需要 10–20 秒…`, model);
     },
 
     async stopLocalASR() {
@@ -839,6 +997,8 @@ export function createPreviewBackend(): Backend {
       state.jitterBuffered = 3;
       state.jitterStarted = true;
       asrEvery = 0;
+      asrSeq = 0;
+      resetASRRolling();
       state.notice =
         state.mode === "local"
           ? `已在本地模式开始播放，配置 #${state.configSeq + 1} 已生效`
@@ -925,8 +1085,9 @@ export function createPreviewBackend(): Backend {
       }
       state.config = next;
       persistPreviewSettings();
-      if (next.asr && active() && state.statusFlags.asrReady && asrEvery < 43) {
-        asrEvery = 43; // first recognition window arrives on the next tick
+      if (next.asr && active() && state.statusFlags.asrReady) {
+        if (!state.config.asr) resetASRRolling();
+        if (asrEvery < 39) asrEvery = 39; // first recognition window arrives on the next tick
       }
       if (active()) {
         const seq = ++state.configSeq;
@@ -991,6 +1152,7 @@ export function createPreviewBackend(): Backend {
       else if (["zh", "zh-cn", "cn", "中文", "chinese"].includes(norm)) value = "zh";
       else if (["en", "en-us", "english", "英文", "英语"].includes(norm)) value = "en";
       else throw new Error(`不支持的语言选项 "${lang}"（可选：auto、中文、English）`);
+      if (state.asrLanguage !== value) resetASRRolling();
       state.asrLanguage = value;
       state.notice =
         value === "zh"

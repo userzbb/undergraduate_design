@@ -5,8 +5,10 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -267,5 +269,146 @@ func TestResetSettingsBlockedWhileASRServiceRunning(t *testing.T) {
 	}
 	if st := app.GetASRManagerState(); st.Configured || st.ASRDir != "" {
 		t.Fatalf("asrDir not reset: %+v", st)
+	}
+	if st := app.GetASRManagerState(); st.Model != defaultASRModel {
+		t.Fatalf("ASR model not reset to default: %+v", st)
+	}
+}
+
+func TestASRModelDefaultPersistenceAndValidation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	app := newAppWithSettingsPath(path)
+	t.Cleanup(func() { app.cancelPendingSave(); _ = app.asrService.Stop() })
+	if got := app.GetState().ASRModel; got != defaultASRModel {
+		t.Fatalf("default asrModel = %q, want %q", got, defaultASRModel)
+	}
+	if got := app.GetASRManagerState().Model; got != defaultASRModel {
+		t.Fatalf("default manager model = %q, want %q", got, defaultASRModel)
+	}
+	view := config.DefaultView()
+	view.Vocal = true
+	if err := app.SetConfig(view); err != nil {
+		t.Fatalf("SetConfig: %v", err)
+	}
+	if err := app.SetASRModel(" large-v3-turbo "); err != nil {
+		t.Fatalf("SetASRModel: %v", err)
+	}
+	if got := app.GetState().ASRModel; got != "large-v3-turbo" {
+		t.Fatalf("asrModel = %q", got)
+	}
+	if got := app.GetASRManagerState().Model; got != "large-v3-turbo" {
+		t.Fatalf("manager model = %q", got)
+	}
+	if err := app.SetASRModel("huge-99"); err == nil || !strings.Contains(err.Error(), "不支持") {
+		t.Fatalf("invalid model err = %v", err)
+	}
+	if err := app.flushSettings(); err != nil {
+		t.Fatalf("flushSettings: %v", err)
+	}
+	restored := newAppWithSettingsPath(path)
+	t.Cleanup(func() { restored.cancelPendingSave(); _ = restored.asrService.Stop() })
+	if got := restored.GetState().ASRModel; got != "large-v3-turbo" {
+		t.Fatalf("restored asrModel = %q, want large-v3-turbo", got)
+	}
+	// An unknown model in an old/corrupt file falls back to the default.
+	bad := `{"version":1,"mode":"board","board":"192.168.7.2:9100","asrModel":"not-a-model"}`
+	if err := os.WriteFile(path, []byte(bad), 0o644); err != nil {
+		t.Fatalf("write settings: %v", err)
+	}
+	fallback := newAppWithSettingsPath(path)
+	t.Cleanup(func() { fallback.cancelPendingSave(); _ = fallback.asrService.Stop() })
+	if got := fallback.GetState().ASRModel; got != defaultASRModel {
+		t.Fatalf("fallback asrModel = %q, want %q", got, defaultASRModel)
+	}
+}
+
+func TestSetASRModelRestartsWithManagedService(t *testing.T) {
+	app := newTestApp(t)
+	healthy := &atomic.Bool{}
+	healthy.Store(true)
+	health := newTestHealthServer(t, healthy)
+	dir := makeASRProjectDir(t)
+	if err := app.SaveASRSettings(dir); err != nil {
+		t.Fatalf("SaveASRSettings: %v", err)
+	}
+	var mu sync.Mutex
+	var models []string
+	base := helperCmd(t, "run")
+	app.asrService = newASRServiceManager(asrServiceOptions{
+		buildCmd: func(d, model string) (*exec.Cmd, error) {
+			mu.Lock()
+			models = append(models, model)
+			mu.Unlock()
+			return base(d, model)
+		},
+		healthBase:   func() string { return health.URL },
+		pollInterval: 15 * time.Millisecond,
+		readyTimeout: 3 * time.Second,
+		probeTimeout: 600 * time.Millisecond,
+		onChange:     app.onASRServiceChange,
+	})
+	if err := app.StartLocalASR(); err != nil {
+		t.Fatalf("StartLocalASR: %v", err)
+	}
+	waitFor(t, "service ready", 3*time.Second, func() bool { return app.GetASRManagerState().State == asrStateReady })
+
+	if err := app.SetASRModel("small"); err != nil {
+		t.Fatalf("SetASRModel while running: %v", err)
+	}
+	waitFor(t, "service ready again with the new model", 4*time.Second, func() bool {
+		st := app.GetASRManagerState()
+		return st.State == asrStateReady && st.Model == "small" && st.PID > 0
+	})
+	st := app.GetState()
+	if st.ASRModel != "small" || st.ASRService.Model != "small" {
+		t.Fatalf("state after restart = model %q / service %+v", st.ASRModel, st.ASRService)
+	}
+
+	// With the managed service stopped the model is only saved.
+	if err := app.StopLocalASR(); err != nil {
+		t.Fatalf("StopLocalASR: %v", err)
+	}
+	if err := app.SetASRModel("tiny"); err != nil {
+		t.Fatalf("SetASRModel while stopped: %v", err)
+	}
+	if st := app.GetASRManagerState(); st.State != asrStateStopped || st.Model != "tiny" {
+		t.Fatalf("stopped state after model change = %+v", st)
+	}
+	if err := app.StartLocalASR(); err != nil {
+		t.Fatalf("StartLocalASR with tiny: %v", err)
+	}
+	waitFor(t, "third start ready", 3*time.Second, func() bool { return app.GetASRManagerState().State == asrStateReady })
+	_ = app.StopLocalASR()
+
+	mu.Lock()
+	got := append([]string(nil), models...)
+	mu.Unlock()
+	if len(got) < 3 || got[0] != defaultASRModel || got[1] != "small" || got[len(got)-1] != "tiny" {
+		t.Fatalf("models passed to command = %v, want large-v3 -> small -> ... -> tiny", got)
+	}
+}
+
+func TestSetASRModelExternalServiceSavesWithHint(t *testing.T) {
+	app := newTestApp(t)
+	// An external ASR service answers /health while our manager is stopped.
+	app.mu.Lock()
+	app.localASR = LocalASRHealth{URL: app.localASRURL, OK: true, Checked: true, Message: "external"}
+	app.mu.Unlock()
+
+	if err := app.SetASRModel("medium"); err != nil {
+		t.Fatalf("SetASRModel: %v", err)
+	}
+	st := app.GetASRManagerState()
+	if st.State != asrStateStopped || st.PID != 0 {
+		t.Fatalf("external service must not be started/restarted by a model change: %+v", st)
+	}
+	if st.Model != "medium" || app.GetState().ASRModel != "medium" {
+		t.Fatalf("model not saved: %+v", st)
+	}
+	app.mu.Lock()
+	notice := app.notice
+	app.mu.Unlock()
+	if !strings.Contains(notice, "外部") || !strings.Contains(notice, "--model medium") {
+		t.Fatalf("notice = %q, want external restart hint mentioning --model medium", notice)
 	}
 }

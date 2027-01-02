@@ -42,13 +42,14 @@ type ASRServiceState struct {
 	LocalURL     string   `json:"localUrl"`
 	BoardURL     string   `json:"boardUrl"`
 	Port         int      `json:"port"`
+	Model        string   `json:"model"`
 	PID          int      `json:"pid"`
 	LogTail      []string `json:"logTail"`
 }
 
 // asrServiceOptions is injectable for tests (fake process + fake health server).
 type asrServiceOptions struct {
-	buildCmd     func(dir string) (*exec.Cmd, error)
+	buildCmd     func(dir, model string) (*exec.Cmd, error)
 	healthBase   func() string
 	pollInterval time.Duration
 	readyTimeout time.Duration
@@ -107,13 +108,13 @@ func (m *asrServiceManager) healthBase(port int) string {
 
 // defaultASRServiceCommand builds the verified uv invocation for asr/:
 // `uv run --project <dir> --frozen [--extra gpu] python <dir>/server.py
-// --host 0.0.0.0 --port 8765`, run with cwd=<dir>.
-func defaultASRServiceCommand(dir string) (*exec.Cmd, error) {
+// --model <model> --host 0.0.0.0 --port 8765`, run with cwd=<dir>.
+func defaultASRServiceCommand(dir, model string) (*exec.Cmd, error) {
 	uvPath, err := exec.LookPath("uv")
 	if err != nil {
 		return nil, errors.New("未找到 uv：请先安装 uv 并加入 PATH（https://docs.astral.sh/uv/），再启动本机 ASR 服务")
 	}
-	cmd := exec.Command(uvPath, buildASRArgs(dir, asrServiceHost, asrServicePort)...)
+	cmd := exec.Command(uvPath, buildASRArgs(dir, model, asrServiceHost, asrServicePort)...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "PYTHONUNBUFFERED=1")
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow | syscall.CREATE_NEW_PROCESS_GROUP}
@@ -132,10 +133,10 @@ func (m *asrServiceManager) Snapshot() ASRServiceState {
 	}
 }
 
-// Start launches the ASR service for dir and begins polling /health. It
-// returns once the process has been spawned (state "starting"); readiness is
-// reported asynchronously through Snapshot/onChange.
-func (m *asrServiceManager) Start(dir string, port int) error {
+// Start launches the ASR service for dir using the selected Whisper model and
+// begins polling /health. It returns once the process has been spawned (state
+// "starting"); readiness is reported asynchronously through Snapshot/onChange.
+func (m *asrServiceManager) Start(dir, model string, port int) error {
 	m.mu.Lock()
 	if m.state == asrStateStarting || m.state == asrStateReady {
 		m.mu.Unlock()
@@ -153,7 +154,7 @@ func (m *asrServiceManager) Start(dir string, port int) error {
 	if build == nil {
 		build = defaultASRServiceCommand
 	}
-	cmd, err := build(dir)
+	cmd, err := build(dir, model)
 	if err != nil {
 		m.state = asrStateError
 		m.message = err.Error()
@@ -192,7 +193,7 @@ func (m *asrServiceManager) Start(dir string, port int) error {
 	m.done = done
 	m.pid = cmd.Process.Pid
 	m.state = asrStateStarting
-	m.message = "正在启动本机 ASR 服务，首次加载模型可能需要 10–20 秒…"
+	m.message = fmt.Sprintf("正在启动本机 ASR 服务（模型 %s），首次加载模型可能需要 10–20 秒…", model)
 	healthBase := m.healthBase(port)
 	pollInterval := m.opts.pollInterval
 	readyTimeout := m.opts.readyTimeout

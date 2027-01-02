@@ -40,6 +40,7 @@ func (a *App) asrServiceStateLocked() ASRServiceState {
 	snap.Configured = a.asrConfigured
 	snap.SuggestedDir = a.asrSuggested
 	snap.Port = asrServicePort
+	snap.Model = a.asrModel
 	host := a.lanIP
 	if host == "" {
 		host = "127.0.0.1"
@@ -77,6 +78,7 @@ func (a *App) GetASRManagerState() ASRServiceState {
 func (a *App) StartLocalASR() error {
 	a.mu.Lock()
 	dir := a.asrDir
+	model := a.asrModel
 	suggested := a.asrSuggested
 	mgr := a.asrService
 	a.mu.Unlock()
@@ -92,13 +94,83 @@ func (a *App) StartLocalASR() error {
 	if err := validateASRDir(dir); err != nil {
 		return err
 	}
-	if err := mgr.Start(dir, asrServicePort); err != nil {
+	if model == "" {
+		model = defaultASRModel
+	}
+	if err := mgr.Start(dir, model, asrServicePort); err != nil {
 		return err
 	}
 	a.mu.Lock()
-	a.notice = "正在启动本机 ASR 服务…"
+	a.notice = fmt.Sprintf("正在启动本机 ASR 服务（模型 %s）…", model)
 	a.mu.Unlock()
 	return nil
+}
+
+// SetASRModel validates and persists the Whisper model used by the local ASR
+// service. If the client-managed service is running it is restarted with the
+// new model (stopped → started → starting → ready); an externally started
+// service is left alone and the saved model only takes effect after the user
+// restarts that external process with `--model <model>`.
+func (a *App) SetASRModel(model string) error {
+	next, err := normalizeASRModel(model)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	if a.asrModel == next {
+		a.mu.Unlock()
+		return nil
+	}
+	prev := a.asrModel
+	mgr := a.asrService
+	wasRunning := mgr != nil && a.asrServiceActiveLockedForStop()
+	external := !wasRunning && a.localASR.Checked && a.localASR.OK && a.localASR.URL == a.localASRURL
+	dir := a.asrDir
+	configured := a.asrConfigured
+	a.asrModel = next
+	a.scheduleSaveLocked()
+	if !wasRunning {
+		switch {
+		case external:
+			a.notice = fmt.Sprintf("已保存 ASR 模型 %s：检测到外部运行的本机 ASR 服务，请用 --model %s 重启该服务后生效", next, next)
+		case configured:
+			a.notice = fmt.Sprintf("已保存 ASR 模型 %s，下次启动本机 ASR 服务时生效", next)
+		default:
+			a.notice = fmt.Sprintf("已保存 ASR 模型 %s", next)
+		}
+		a.mu.Unlock()
+		a.emitASRServiceNow()
+		return nil
+	}
+	a.mu.Unlock()
+
+	// Managed service is running or starting: restart it with the new model.
+	if err := mgr.Stop(); err != nil {
+		return err
+	}
+	if err := mgr.Start(dir, next, asrServicePort); err != nil {
+		a.mu.Lock()
+		a.asrModel = prev
+		a.scheduleSaveLocked()
+		a.notice = fmt.Sprintf("重启本机 ASR 服务失败，已恢复模型 %s：%s", prev, err.Error())
+		a.mu.Unlock()
+		return err
+	}
+	a.mu.Lock()
+	a.notice = fmt.Sprintf("正在用模型 %s 重启本机 ASR 服务…", next)
+	a.mu.Unlock()
+	return nil
+}
+
+// emitASRServiceNow emits the current ASR service state to the UI.
+func (a *App) emitASRServiceNow() {
+	state := a.GetASRManagerState()
+	a.mu.Lock()
+	ctx := a.ctx
+	a.mu.Unlock()
+	if ctx != nil {
+		wailsruntime.EventsEmit(ctx, "asr-service", state)
+	}
 }
 
 // StopLocalASR stops the PC-local ASR service process tree and updates the

@@ -22,18 +22,25 @@ import (
 )
 
 const (
-	blockFrames       = protocol.AudioFrames // 240
-	blockSamples      = blockFrames * 2
-	blockBytes        = protocol.AudioBytes // 960
-	stftSize          = 512
-	stftHop           = 128
-	noiseLearnFrames  = 375 // 1 s at 48 kHz with hop 128
-	endZeroBlocks     = 6   // 30 ms of silence to flush the STFT/player
-	asrWindowFrames   = 144000
-	asrStepFrames     = 48000
-	asrWindowMs       = 3000
+	blockFrames      = protocol.AudioFrames // 240
+	blockSamples     = blockFrames * 2
+	blockBytes       = protocol.AudioBytes // 960
+	stftSize         = 512
+	stftHop          = 128
+	noiseLearnFrames = 375 // 1 s at 48 kHz with hop 128
+	endZeroBlocks    = 6   // 30 ms of silence to flush the STFT/player
+	// Rolling recognition: a 10 s window every 2 s (overlap 8 s) gives Whisper
+	// enough context for complete sentences; the rolling merge below removes
+	// the repeated overlap so history does not fill with duplicates.
+	asrWindowFrames   = 480000 // 10 s at 48 kHz
+	asrStepFrames     = 96000  // 2 s at 48 kHz
+	asrWindowMs       = 10000
 	asrFramesPerMs    = 48
 	asrHistoryMax     = 20
+	asrLiveMaxRunes   = 96
+	asrRollMaxRunes   = 600
+	asrRollKeepRunes  = 300
+	asrRecentKeyMax   = 32
 	procWindow        = 200
 	defaultTickPeriod = 5 * time.Millisecond
 )
@@ -119,6 +126,11 @@ type Engine struct {
 	haveASR         bool
 	asrHistory      []client.ASRRecord
 	asrError        bool
+	rollText        string   // merged transcript used as merge context for the next window
+	emittedText     string   // prefix of rollText already finalized as history records
+	liveSeq         uint32   // ResultSeq of the live (trailing fragment) caption, 0 if none
+	liveStartMs     uint32   // window start of the live caption
+	recentFinalKeys []string // token keys of recently finalized sentences (duplicate guard)
 
 	blkL, blkR       []float64
 	preL, preR       []float64
@@ -449,6 +461,11 @@ func (e *Engine) resetASRTapLocked() {
 	e.asrTapFrames = 0
 	e.asrTapStart = e.frames
 	e.asrNextAtFrames = asrWindowFrames
+	e.rollText = ""
+	e.emittedText = ""
+	e.liveSeq = 0
+	e.liveStartMs = 0
+	e.recentFinalKeys = e.recentFinalKeys[:0]
 }
 
 func (e *Engine) runLoop(stopCh chan struct{}, doneCh chan struct{}) {
@@ -838,26 +855,193 @@ func (e *Engine) handleASRResponseLocked(gen uint64, startMs, endMs uint32, lang
 		lang = normalizeASRLanguage(resp.Language, langFallback)
 		e.asrError = true
 	default:
-		text := truncateUTF8(strings.ToValidUTF8(resp.Text, ""), protocol.ASRTextMax)
+		text := strings.TrimSpace(strings.ToValidUTF8(resp.Text, ""))
 		lang = normalizeASRLanguage(resp.Language, langFallback)
 		if text == "" {
 			rec.Status = protocol.ASRStatusEmpty
 		} else {
 			rec.Status = protocol.ASRStatusOK
-			rec.Text = text
+			rec.Text = truncateUTF8(text, protocol.ASRTextMax)
 		}
 		e.asrError = false
 	}
 	rec.Language = lang
 	rec.TextLen = uint16(len(rec.Text))
+	if rec.Status == protocol.ASRStatusOK {
+		e.pushTranscriptLocked(rec)
+		return
+	}
+	if rec.Status == protocol.ASRStatusEmpty {
+		// Silence windows must not spam history once a caption exists; keep the
+		// last subtitle visible. The first empty window is still reported.
+		if len(e.asrHistory) > 0 {
+			return
+		}
+	}
+	// Errors (and the first empty window) are shown as their own record.
 	rec.ResultSeq = e.asrResultSeq
 	e.asrResultSeq++
+	e.appendRecordLocked(rec)
 	e.asr = rec
 	e.haveASR = true
+}
+
+// pushTranscriptLocked folds a successful window result into the rolling
+// caption. Consecutive 10 s windows overlap by 8 s, so the new text is merged
+// against the accumulated transcript: complete sentences are finalized as
+// history records (deduplicated against earlier ones), and the trailing
+// fragment stays as a single live caption that is updated in place instead of
+// appending duplicate history entries every step.
+func (e *Engine) pushTranscriptLocked(next client.ASRRecord) {
+	merged := MergeTranscript(e.rollText, next.Text)
+	if merged == "" {
+		return
+	}
+	rest := PendingTranscript(e.emittedText, merged)
+	sentences, tail, tailStart := SplitSentences(rest)
+	complete := strings.TrimSpace(rest[:tailStart])
+	emittedLen := len(merged) - len(rest) + tailStart
+	if complete != "" {
+		// The previous live caption is part of the finalized prefix now.
+		e.removeLiveRecordLocked()
+		for _, sentence := range sentences {
+			e.appendFinalSentenceLocked(next, sentence, next.WindowStartMs, next.WindowEndMs)
+		}
+	}
+	if tail != "" {
+		if head, remainder := CapLiveTail(tail, asrLiveMaxRunes); head != "" {
+			if complete == "" {
+				e.removeLiveRecordLocked()
+			}
+			e.appendFinalSentenceLocked(next, head, next.WindowStartMs, next.WindowEndMs)
+			tail = remainder
+			if tail == "" {
+				emittedLen = len(merged)
+			} else if idx := strings.LastIndex(merged, tail); idx >= 0 {
+				emittedLen = idx
+			} else {
+				emittedLen = len(merged) - len(tail)
+			}
+		}
+	}
+	if tail != "" {
+		if !e.updateLiveRecordLocked(tail, next.WindowEndMs) {
+			e.createLiveRecordLocked(next, tail, next.WindowStartMs, next.WindowEndMs)
+		}
+	}
+	if emittedLen > len(merged) {
+		emittedLen = len(merged)
+	}
+	e.emittedText = merged[:emittedLen]
+	if runeCount(merged) > asrRollMaxRunes {
+		kept, cutBytes := trimRunesFromFront(merged, asrRollKeepRunes)
+		if cutBytes >= len(e.emittedText) {
+			e.emittedText = ""
+		} else {
+			e.emittedText = e.emittedText[cutBytes:]
+		}
+		e.rollText = kept
+	} else {
+		e.rollText = merged
+	}
+}
+
+func (e *Engine) findRecordIndexLocked(seq uint32) int {
+	for i := range e.asrHistory {
+		if e.asrHistory[i].ResultSeq == seq {
+			return i
+		}
+	}
+	return -1
+}
+
+func (e *Engine) appendRecordLocked(rec client.ASRRecord) {
 	e.asrHistory = append(e.asrHistory, rec)
 	if len(e.asrHistory) > asrHistoryMax {
 		e.asrHistory = append([]client.ASRRecord(nil), e.asrHistory[len(e.asrHistory)-asrHistoryMax:]...)
 	}
+}
+
+func (e *Engine) removeLiveRecordLocked() {
+	if e.liveSeq == 0 {
+		return
+	}
+	if idx := e.findRecordIndexLocked(e.liveSeq); idx >= 0 {
+		e.asrHistory = append(e.asrHistory[:idx], e.asrHistory[idx+1:]...)
+	}
+	e.liveSeq = 0
+	e.liveStartMs = 0
+}
+
+func (e *Engine) updateLiveRecordLocked(text string, endMs uint32) bool {
+	if e.liveSeq == 0 {
+		return false
+	}
+	idx := e.findRecordIndexLocked(e.liveSeq)
+	if idx < 0 {
+		e.liveSeq = 0
+		return false
+	}
+	rec := e.asrHistory[idx]
+	rec.Text = truncateUTF8(strings.ToValidUTF8(text, ""), protocol.ASRTextMax)
+	rec.TextLen = uint16(len(rec.Text))
+	if endMs > rec.WindowEndMs {
+		rec.WindowEndMs = endMs
+	}
+	rec.AtMs = e.nowFn()
+	e.asrHistory[idx] = rec
+	e.asr = rec
+	e.haveASR = true
+	return true
+}
+
+func (e *Engine) createLiveRecordLocked(base client.ASRRecord, text string, startMs, endMs uint32) {
+	rec := base
+	rec.ResultSeq = e.asrResultSeq
+	e.asrResultSeq++
+	rec.Status = protocol.ASRStatusOK
+	rec.Text = truncateUTF8(strings.ToValidUTF8(text, ""), protocol.ASRTextMax)
+	rec.TextLen = uint16(len(rec.Text))
+	rec.WindowStartMs = startMs
+	rec.WindowEndMs = endMs
+	rec.AtMs = e.nowFn()
+	rec.Flags = protocol.ASRFlagFinal
+	rec.Final = true
+	e.liveSeq = rec.ResultSeq
+	e.liveStartMs = startMs
+	e.appendRecordLocked(rec)
+	e.asr = rec
+	e.haveASR = true
+}
+
+func (e *Engine) appendFinalSentenceLocked(base client.ASRRecord, text string, startMs, endMs uint32) {
+	key := captionKey(text)
+	if key == "" {
+		return
+	}
+	for _, prev := range e.recentFinalKeys {
+		if prev == key {
+			return
+		}
+	}
+	e.recentFinalKeys = append(e.recentFinalKeys, key)
+	if len(e.recentFinalKeys) > asrRecentKeyMax {
+		e.recentFinalKeys = append([]string(nil), e.recentFinalKeys[len(e.recentFinalKeys)-asrRecentKeyMax:]...)
+	}
+	rec := base
+	rec.ResultSeq = e.asrResultSeq
+	e.asrResultSeq++
+	rec.Status = protocol.ASRStatusOK
+	rec.Text = truncateUTF8(strings.ToValidUTF8(text, ""), protocol.ASRTextMax)
+	rec.TextLen = uint16(len(rec.Text))
+	rec.WindowStartMs = startMs
+	rec.WindowEndMs = endMs
+	rec.AtMs = e.nowFn()
+	rec.Flags = protocol.ASRFlagFinal
+	rec.Final = true
+	e.appendRecordLocked(rec)
+	e.asr = rec
+	e.haveASR = true
 }
 
 // Snapshot returns the full state in the same shape as client.State.

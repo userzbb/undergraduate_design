@@ -38,6 +38,7 @@ export interface AudioController {
   setBoardAddress: (addr: string) => Promise<void>;
   setMode: (mode: RunMode) => Promise<void>;
   setLocalASRURL: (url: string) => Promise<void>;
+  setAsrModel: (model: string) => Promise<void>;
   checkLocalASR: () => Promise<void>;
   resetSettings: () => Promise<void>;
   startLocalASR: () => Promise<void>;
@@ -58,6 +59,7 @@ const AudioContext = createContext<AudioController | null>(null);
 // the global "操作失败" banner.
 const ASR_ACTION_NAMES: Record<string, true | undefined> = {
   asrUrl: true,
+  asrModel: true,
   asrCheck: true,
   asrServiceStart: true,
   asrServiceStop: true,
@@ -206,6 +208,7 @@ export function AudioProvider({ children }: { children: ReactNode }) {
       setBoardAddress: (addr) => run("boardAddress", () => backend.setBoardAddress(addr)),
       setMode: (mode) => run("mode", () => backend.setMode(mode)),
       setLocalASRURL: (url) => run("asrUrl", () => backend.setLocalASRURL(url)),
+      setAsrModel: (model) => run("asrModel", () => backend.setASRModel(model)),
       checkLocalASR: () => run("asrCheck", () => backend.checkLocalASR()),
       resetSettings: () => run("resetSettings", () => backend.resetSettings()),
       startLocalASR: () => run("asrServiceStart", () => backend.startLocalASR()),

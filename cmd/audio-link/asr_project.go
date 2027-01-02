@@ -19,7 +19,36 @@ const (
 
 	asrProjectDirName = "asr"
 	asrSearchDepth    = 6
+
+	// defaultASRModel is the Whisper model used when settings.json has no
+	// asrModel yet. All supported models are served by faster-whisper.
+	defaultASRModel = "large-v3"
 )
+
+// asrModelOptions lists the whisper models offered in the UI, best first.
+var asrModelOptions = []string{
+	"large-v3",
+	"large-v3-turbo",
+	"medium",
+	"small",
+	"base",
+	"tiny",
+}
+
+// normalizeASRModel validates a model selection. An empty value means the
+// default; anything not in asrModelOptions is rejected with a clear message.
+func normalizeASRModel(model string) (string, error) {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" {
+		return defaultASRModel, nil
+	}
+	for _, candidate := range asrModelOptions {
+		if m == candidate {
+			return m, nil
+		}
+	}
+	return "", fmt.Errorf("不支持的 ASR 模型 %q（可选：%s）", model, strings.Join(asrModelOptions, "、"))
+}
 
 // asrProjectRequiredFiles are the files that identify the repository's `asr/`
 // project folder. The folder is chosen by the user (settings.json asrDir) or
@@ -123,14 +152,18 @@ func projectHasGpuExtra(pyproject []byte) bool {
 // buildASRArgs builds the uv invocation used to run the ASR service from dir:
 //
 //	uv run --project <dir> --frozen [--extra gpu] python <dir>/server.py
-//	    --host 0.0.0.0 --port 8765
-func buildASRArgs(dir, host string, port int) []string {
+//	    --model <model> --host 0.0.0.0 --port 8765
+//
+// `--model` selects the Whisper model at service startup; server.py accepts it
+// (CLI flag overrides ASR_MODEL).
+func buildASRArgs(dir, model, host string, port int) []string {
 	args := []string{"run", "--project", dir, "--frozen"}
 	if data, err := os.ReadFile(filepath.Join(dir, "pyproject.toml")); err == nil && projectHasGpuExtra(data) {
 		args = append(args, "--extra", "gpu")
 	}
 	args = append(args,
 		"python", filepath.Join(dir, "server.py"),
+		"--model", model,
 		"--host", host,
 		"--port", strconv.Itoa(port),
 	)

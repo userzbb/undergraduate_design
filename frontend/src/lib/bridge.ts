@@ -13,6 +13,7 @@ export interface Backend {
   setBoardAddress(addr: string): Promise<void>;
   setMode(mode: RunMode): Promise<void>;
   setLocalASRURL(url: string): Promise<void>;
+  setASRModel(model: string): Promise<void>;
   checkLocalASR(): Promise<void>;
   resetSettings(): Promise<void>;
   getASRManagerState(): Promise<ASRServiceState>;
@@ -49,6 +50,7 @@ function wailsBackend(app: WailsAppBindings): Backend {
     setBoardAddress: (addr) => app.SetBoardAddress(addr),
     setMode: (mode) => app.SetMode(mode),
     setLocalASRURL: (url) => app.SetLocalASRURL(url),
+    setASRModel: (model) => app.SetASRModel(model),
     checkLocalASR: () => app.CheckLocalASR(),
     resetSettings: () => app.ResetSettings(),
     getASRManagerState: () => app.GetASRManagerState(),
@@ -92,6 +94,7 @@ function unavailableBackend(): Backend {
     setBoardAddress: fail,
     setMode: fail,
     setLocalASRURL: fail,
+    setASRModel: fail,
     checkLocalASR: fail,
     resetSettings: fail,
     getASRManagerState: fail,
