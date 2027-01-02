@@ -15,6 +15,8 @@ const (
 	FlagDenoiseActive uint32 = 1 << 5
 	FlagVocalActive   uint32 = 1 << 6
 	FlagASRActive     uint32 = 1 << 7
+	FlagHWReady       uint32 = 1 << 8
+	FlagHWActive      uint32 = 1 << 9
 )
 
 // Status is the 64-byte STATUS payload.

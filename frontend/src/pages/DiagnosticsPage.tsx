@@ -12,7 +12,7 @@ import {
   phaseTone,
 } from "../lib/format";
 import { deriveLeds } from "../lib/leds";
-import { asrServiceBadge, isStreamActive, localAsrTone } from "../lib/mode";
+import { asrServiceBadge, hwAccelStatus, isStreamActive, localAsrTone } from "../lib/mode";
 import { ACK_STATUS_TEXT, ASR_MODEL_OPTIONS, type RunMode, type StatusFlags, type UIState } from "../lib/types";
 import { useAudio } from "../state/AudioContext";
 
@@ -25,6 +25,8 @@ const FLAG_ITEMS: ReadonlyArray<{ key: keyof StatusFlags; label: string }> = [
   { key: "noiseLearning", label: "噪声学习中" },
   { key: "asrReady", label: "ASR 就绪" },
   { key: "asrActive", label: "ASR 活动中" },
+  { key: "hwReady", label: "HW 就绪" },
+  { key: "hwActive", label: "HW 加速中" },
 ];
 
 const MODE_CARDS: ReadonlyArray<{ mode: RunMode; title: string; icon: "plug" | "headphones"; desc: string }> = [
@@ -145,6 +147,7 @@ export function DiagnosticsPage() {
   const local = mode === "local";
   const active = isStreamActive(state);
   const flags = state.statusFlags;
+  const hw = hwAccelStatus(state, state.config.hwAccel);
   const leds = deriveLeds(state);
   const lossPct = state.txAudioPackets > 0 ? state.rxMissing / state.txAudioPackets : 0;
   const health = state.localAsr;
@@ -589,6 +592,18 @@ export function DiagnosticsPage() {
                   tone={state.rttMs > 80 ? "warn" : undefined}
                 />
                 <Kv label="板端时钟" value={state.boardMs > 0 ? formatUptime(state.boardMs) : "—"} />
+                <Kv
+                  label="FPGA 硬件加速"
+                  value={hw.label}
+                  tone={
+                    hw.tone === "green" || hw.tone === "accent"
+                      ? "ok"
+                      : hw.tone === "amber"
+                        ? "warn"
+                        : undefined
+                  }
+                  wide
+                />
               </KvGrid>
             </div>
           </section>

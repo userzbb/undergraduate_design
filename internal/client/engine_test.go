@@ -497,10 +497,30 @@ func TestConfigASRFlags(t *testing.T) {
 		t.Fatal("rejected ASR config became effective")
 	}
 
+	// HW accel bit4 round-trips independently of the other flags.
+	cfgHW := protocol.Config{Version: 1, HWAccel: true}
+	seqHW, err := f.eng.ApplyConfig(cfgHW)
+	if err != nil || seqHW != 2 {
+		t.Fatalf("ApplyConfigHW seq=%d err=%v", seqHW, err)
+	}
+	configs = filterType(parseAll(t, f.sent), protocol.TypeConfig)
+	hwLast := configs[len(configs)-1]
+	if got, want := hwLast.payload[2], protocol.FlagHWAccel; got != want {
+		t.Fatalf("flagsHW = 0x%02x, want 0x%02x", got, want)
+	}
+	decodedHW, err := protocol.DecodeConfig(hwLast.payload)
+	if err != nil || !decodedHW.HWAccel || decodedHW.ASREnabled {
+		t.Fatalf("decodedHW = %+v err=%v", decodedHW, err)
+	}
+	f.now = 8
+	f.eng.HandleDatagram(ackDatagram(t, sess, protocol.Ack{
+		Version: 1, RefType: uint8(protocol.TypeConfig), Status: protocol.StatusOK, RefSeq: seqHW,
+	}))
+
 	// Vocal page and ASR vocal-source checkbox are independent flags.
 	cfg2 := protocol.Config{Version: 1, VocalEnabled: true, ASREnabled: true, ASRVocalSource: false}
 	seq2, err := f.eng.ApplyConfig(cfg2)
-	if err != nil || seq2 != 2 {
+	if err != nil || seq2 != 3 {
 		t.Fatalf("ApplyConfig2 seq=%d err=%v", seq2, err)
 	}
 	configs = filterType(parseAll(t, f.sent), protocol.TypeConfig)
@@ -717,7 +737,8 @@ func TestStatusSpectrumASRParsing(t *testing.T) {
 		ProcessingUsMax: 4200,
 		ClippedSamples:  7,
 		Flags: protocol.FlagPLReady | protocol.FlagNoiseReady | protocol.FlagASRReady |
-			protocol.FlagStreamActive | protocol.FlagDenoiseActive | protocol.FlagVocalActive | protocol.FlagASRActive,
+			protocol.FlagStreamActive | protocol.FlagDenoiseActive | protocol.FlagVocalActive |
+			protocol.FlagASRActive | protocol.FlagHWReady | protocol.FlagHWActive,
 		ConfigSeq:    9,
 		ModelVersion: 3,
 	}
@@ -734,7 +755,8 @@ func TestStatusSpectrumASRParsing(t *testing.T) {
 		t.Fatalf("board config/model = %d/%d", snap.BoardConfigSeq, snap.Status.ModelVersion)
 	}
 	if !snap.StatusFlags.PLReady || !snap.StatusFlags.NoiseReady || !snap.StatusFlags.ASRReady ||
-		!snap.StatusFlags.StreamActive || !snap.StatusFlags.DenoiseActive || !snap.StatusFlags.VocalActive || !snap.StatusFlags.ASRActive {
+		!snap.StatusFlags.StreamActive || !snap.StatusFlags.DenoiseActive || !snap.StatusFlags.VocalActive ||
+		!snap.StatusFlags.ASRActive || !snap.StatusFlags.HWReady || !snap.StatusFlags.HWActive {
 		t.Fatalf("flags = %+v", snap.StatusFlags)
 	}
 	if len(f.statuses) != 1 {

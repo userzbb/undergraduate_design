@@ -38,9 +38,9 @@
 
 ### 3.2 CONFIG = 3（128 B）
 `u16 version(=1); u8 flags; u8 eq_stages; u8 denoise_strength; u8 noise_learn; u8 reserved[2]; Stage stages[6]`（总 8 + 120 = 128）。
-`flags`: bit0 vocal, bit1 denoise, bit2 asr（ASR 字幕开关）, bit3 asr_vocal_source（ASR 可选使用人声提取后的音频；默认 0=raw，与人声提取功能独立）。
+`flags`: bit0 vocal, bit1 denoise, bit2 asr（ASR 字幕开关）, bit3 asr_vocal_source（ASR 可选使用人声提取后的音频；默认 0=raw，与人声提取功能独立）, bit4 hw_accel（请求板端 PL FPGA 硬件加速 DSP；默认 0=CPU DSP，板端不可用/失败自动回退 CPU，旧板端忽略该位）。
 `Stage`（20 B）：`u8 enabled; u8 type; u16 reserved; f32 fc_hz; f32 q; f32 gain_db; f32 reserved2`。
-校验：version==1；flags 只允许 0..15；eq_stages ≤ 6；启用 stage 的 type 0..5；fc 20..20000 且 finite；q 0.1..20 且 finite；gain -24..24 且 finite。
+校验：version==1；flags 只允许 0..31；eq_stages ≤ 6；启用 stage 的 type 0..5；fc 20..20000 且 finite；q 0.1..20 且 finite；gain -24..24 且 finite。
 `header.seq` 为配置请求序号；PC 等对应 ACK，50 ms 重发，最多 3 次。
 
 ### 3.3 ACK = 4（8 B）
@@ -53,7 +53,7 @@
 `u8 cmd; u8 reserved[3]`：1=START，2=STOP，3=RESET_DSP。PC 连发 3 次（间隔 50 ms）；板端实现幂等，并回 ACK（`ref_type=8`，`ref_seq=header.seq`；无活动流时 STOP 也返回 0，START 总是成功并重置会话/输出序号/DSP）。
 
 ### 3.5 STATUS = 5（64 B，板→PC，200 ms）
-见 `data-model.md` §4。`flags` 位定义固定：bit0 pl_ready、bit1 noise_ready、bit2 noise_learning、bit3 asr_ready、bit4 stream_active、bit5 denoise_active、bit6 vocal_active、bit7 asr_active。
+见 `data-model.md` §4。`flags` 位定义固定：bit0 pl_ready、bit1 noise_ready、bit2 noise_learning、bit3 asr_ready、bit4 stream_active、bit5 denoise_active、bit6 vocal_active、bit7 asr_active、bit8 hw_ready（板端 PL 硬件 DSP 就绪）、bit9 hw_active（当前实际由硬件 DSP 处理）。旧板端不置 bit8/9，客户端按 CPU 回退处理。
 
 ### 3.6 SPECTRUM = 6（1032 B，板→PC，50 ms）
 `u32 sample_index; u16 bins(=512); u16 reserved; u16 magnitude[512]`。

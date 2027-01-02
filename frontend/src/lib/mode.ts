@@ -70,6 +70,35 @@ export function localAsrTone(health: LocalASRHealth): "neutral" | "green" | "red
   return health.ok ? "green" : "red";
 }
 
+export interface HwAccelStatus {
+  tone: "neutral" | "accent" | "green" | "amber";
+  label: string;
+}
+
+// FPGA (PL) DSP state from STATUS flags. FlagHWReady/FlagHWActive are absent
+// on older board firmware: missing bits mean CPU fallback, never an error.
+// `requested` is whether the user enabled hwAccel in the config.
+export function hwAccelStatus(state: UIState | null, requested: boolean): HwAccelStatus {
+  if (!state || state.mode === "local") {
+    return { tone: "neutral", label: "本地模式（无板端 PL）" };
+  }
+  if (!state.haveStatus) {
+    return requested
+      ? { tone: "neutral", label: "等待板端状态" }
+      : { tone: "neutral", label: "CPU（未启用 FPGA 加速）" };
+  }
+  const flags = state.statusFlags;
+  if (flags.hwActive) return { tone: "green", label: "HW 加速中" };
+  if (flags.hwReady) {
+    return requested
+      ? { tone: "accent", label: "HW 就绪" }
+      : { tone: "neutral", label: "HW 就绪（未启用）" };
+  }
+  return requested
+    ? { tone: "amber", label: "CPU 回退（硬件未就绪）" }
+    : { tone: "neutral", label: "CPU（未启用 FPGA 加速）" };
+}
+
 // Whether the ASR service that this mode depends on is ready. Local mode
 // calls the PC-local service directly; board mode depends on the board's
 // ASR readiness flag from STATUS. null means "unknown / not checked yet".

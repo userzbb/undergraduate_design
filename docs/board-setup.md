@@ -243,6 +243,16 @@ Board configuration (already in `audio-noded.service` and `config.json`):
 - Every 2 s, the board POSTs the latest 10 s window (8 s overlap) as S16LE to
   `${asr-url}/v1/transcribe?start_ms=...&rate=48000&channels=<1|2>&language=...`
   with a 30 s timeout.
+- **Optional FPGA hardware acceleration**: CONFIG `flags` bit4 (`HW_ACCEL`,
+  default `0`). `0` (or a board without the PL DSP accelerator) keeps the
+  existing CPU DSP path. `1` asks the board to process audio DSP on PL via the
+  AXI4-Stream/AXI DMA accelerator; any hardware-unavailable, overflow, timeout
+  or mapping error falls back to the CPU DSP automatically, and the board
+  clears the HW status bits. STATUS `flags` bit8 (`hw_ready`) means hardware
+  is ready, bit9 (`hw_active`) means DSP is currently running in hardware;
+  older firmware never sets them and the Windows client shows `CPU 回退`.
+  The client toggle is **均衡与滤波 → FPGA 硬件加速（板端 DSP）** (board mode
+  only; local mode never sends the flag).
 - **Optional vocal-fed ASR**: CONFIG `flags` bit3 (`ASR_VOCAL_SOURCE`, default
   `0`) selects the ASR tap. Default `0` sends the raw input and is independent
   of the vocal-extraction button. Set bit3 to `1` (recommended for songs) to

@@ -41,7 +41,7 @@ func TestGetStateJSONShapeAndDefaults(t *testing.T) {
 	if !ok {
 		t.Fatalf("config = %T", m["config"])
 	}
-	for _, key := range []string{"preset", "vocal", "denoise", "denoiseStrength", "asr", "asrVocalSource", "stages"} {
+	for _, key := range []string{"preset", "vocal", "denoise", "denoiseStrength", "asr", "asrVocalSource", "hwAccel", "stages"} {
 		if _, ok := cfgMap[key]; !ok {
 			t.Fatalf("config JSON missing %q", key)
 		}
@@ -119,5 +119,23 @@ func TestAppLanguageAndConfigWithoutStream(t *testing.T) {
 	}
 	if err := app.SetPreset("nope"); err == nil {
 		t.Fatal("unknown preset accepted")
+	}
+
+	// HW accel preference saves with the config and maps to CONFIG bit4.
+	view = app.GetConfig()
+	view.HWAccel = true
+	if err := app.SetConfig(view); err != nil {
+		t.Fatalf("SetConfig hwAccel: %v", err)
+	}
+	got = app.GetConfig()
+	if !got.HWAccel {
+		t.Fatalf("stored hwAccel = %+v", got)
+	}
+	protoCfg, err = got.ToProtocol(false)
+	if err != nil {
+		t.Fatalf("ToProtocol hwAccel: %v", err)
+	}
+	if protoCfg.Flags()&protocol.FlagHWAccel == 0 || !protoCfg.HWAccel {
+		t.Fatalf("flags = 0x%02x hw=%v", protoCfg.Flags(), protoCfg.HWAccel)
 	}
 }

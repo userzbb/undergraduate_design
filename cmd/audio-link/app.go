@@ -485,6 +485,9 @@ func (a *App) startLocalLocked() error {
 	if err != nil {
 		return err
 	}
+	// FPGA acceleration is a board-side PL DSP option; local mode always uses
+	// the PC DSP chain (the saved preference is kept for board mode).
+	cfg.HWAccel = false
 	// The local engine knows ASR readiness synchronously: when the service is
 	// not ready, keep ASR off and still start with the rest of the config.
 	cfg, asrForcedOff := sanitizeASRForSnapshot(cfg, eng.Snapshot())
@@ -636,6 +639,7 @@ func (a *App) applyViewLocked(view config.ConfigView) error {
 		}
 		if isActivePhase(snap.Phase) {
 			if a.mode == modeLocal {
+				cfg.HWAccel = false
 				seq, err := a.local.ApplyConfig(cfg)
 				if err != nil {
 					return err
