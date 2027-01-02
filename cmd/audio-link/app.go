@@ -47,6 +47,7 @@ type UIState struct {
 	LocalAddr    string            `json:"localAddr"`
 	LocalASRURL  string            `json:"localAsrUrl"`
 	LocalASR     LocalASRHealth    `json:"localAsr"`
+	ASRService   ASRServiceState   `json:"asrService"`
 	ASRLanguage  string            `json:"asrLanguage"`
 	Source       SourceInfo        `json:"source"`
 	Config       config.ConfigView `json:"config"`
@@ -70,6 +71,11 @@ type App struct {
 	localASRURL    string
 	localASR       LocalASRHealth
 	healthBusy     bool
+	asrService     *asrServiceManager
+	asrDir         string
+	asrConfigured  bool
+	asrSuggested   string
+	lanIP          string
 	cfg            config.ConfigView
 	asrLanguage    string
 	lastSourcePath string
@@ -124,6 +130,10 @@ func (a *App) restoreLastSource() {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	// Stop the managed PC-local ASR service (whole process tree) on exit.
+	if a.asrService != nil {
+		_ = a.asrService.Stop()
+	}
 	_ = a.flushSettings()
 	a.mu.Lock()
 	c := a.eng
@@ -274,6 +284,7 @@ func (a *App) SetBoardAddress(addr string) error {
 	}
 	a.board = addr
 	a.localAddr = resolveLocalAddr(addr, client.DefaultBindAddr)
+	a.lanIP = lanIPv4(addr)
 	a.notice = "板卡地址已设置为 " + addr
 	a.scheduleSaveLocked()
 	return nil
@@ -359,13 +370,93 @@ func (a *App) Start() error {
 	}
 	a.playerStopped = false
 	a.eng.Start()
-	seq, err := a.eng.ApplyConfig(cfg)
+	eng := a.eng
+	// ASR must never block the other settings: if STATUS already reports ASR
+	// unavailable force it off; without STATUS yet, apply the rest now and
+	// enable ASR after the first STATUS only when the board reports it ready.
+	snap := eng.Snapshot()
+	cfg, asrForcedOff := sanitizeASRForSnapshot(cfg, snap)
+	deferASR := false
+	if cfg.ASREnabled && !snap.HaveStatus {
+		cfg.ASREnabled = false
+		deferASR = true
+	}
+	if asrForcedOff {
+		a.cfg.ASR = false
+		a.scheduleSaveLocked()
+	}
+	seq, err := eng.ApplyConfig(cfg)
 	if err != nil {
 		a.notice = "已开始播放；配置发送失败：" + err.Error()
 		return nil
 	}
 	a.notice = fmt.Sprintf("已开始播放，配置 #%d 等待板端 ACK", seq)
+	if asrForcedOff {
+		a.notice += "（ASR 未就绪，保持关闭）"
+	}
+	if deferASR {
+		a.notice = fmt.Sprintf("已开始播放，配置 #%d 等待板端 ACK；ASR 将在收到板端状态后启用", seq)
+		go a.enableBoardASRWhenReady(eng)
+	}
 	return nil
+}
+
+// enableBoardASRWhenReady waits briefly for the first board STATUS after a
+// stream starts. If the board reports ASR ready it sends a follow-up CONFIG
+// enabling ASR; otherwise it records ASR as off so the saved config matches
+// what the board is doing. Non-ASR settings were already applied by the
+// initial CONFIG and are never blocked by ASR availability.
+func (a *App) enableBoardASRWhenReady(eng *client.Client) {
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(80 * time.Millisecond)
+		a.mu.Lock()
+		current := a.eng == eng && a.mode == modeBoard
+		a.mu.Unlock()
+		if !current {
+			return
+		}
+		snap := eng.Snapshot()
+		if !isActivePhase(snap.Phase) {
+			a.mu.Lock()
+			if a.eng == eng && a.cfg.ASR && snap.HaveStatus && !snap.StatusFlags.ASRReady {
+				a.cfg.ASR = false
+				a.scheduleSaveLocked()
+				a.notice = "板端 ASR 未就绪（请检查板端 --asr-url）：ASR 保持关闭，其它配置已生效"
+			}
+			a.mu.Unlock()
+			return
+		}
+		if !snap.HaveStatus {
+			continue
+		}
+		if !snap.StatusFlags.ASRReady {
+			a.mu.Lock()
+			if a.eng == eng && a.cfg.ASR {
+				a.cfg.ASR = false
+				a.scheduleSaveLocked()
+				a.notice = "板端 ASR 未就绪（请检查板端 --asr-url）：ASR 保持关闭，其它配置已生效"
+			}
+			a.mu.Unlock()
+			return
+		}
+		a.mu.Lock()
+		ready := a.eng == eng && a.mode == modeBoard && a.cfg.ASR
+		view := cloneConfigView(a.cfg)
+		a.mu.Unlock()
+		if !ready {
+			return
+		}
+		_ = a.SetConfig(view)
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.eng == eng && a.cfg.ASR {
+		a.cfg.ASR = false
+		a.scheduleSaveLocked()
+		a.notice = "未收到板端 STATUS：ASR 保持关闭，其它配置已生效"
+	}
 }
 
 // startLocalLocked starts PC-only playback. App.mu must be held.
@@ -392,6 +483,13 @@ func (a *App) startLocalLocked() error {
 	if err != nil {
 		return err
 	}
+	// The local engine knows ASR readiness synchronously: when the service is
+	// not ready, keep ASR off and still start with the rest of the config.
+	cfg, asrForcedOff := sanitizeASRForSnapshot(cfg, eng.Snapshot())
+	if asrForcedOff {
+		a.cfg.ASR = false
+		a.scheduleSaveLocked()
+	}
 	_ = pl.Stop()
 	if err := eng.Start(a.blocks); err != nil {
 		return err
@@ -403,6 +501,9 @@ func (a *App) startLocalLocked() error {
 		return nil
 	}
 	a.notice = fmt.Sprintf("已在本地模式开始播放，配置 #%d 已生效", seq)
+	if asrForcedOff {
+		a.notice += "（ASR 服务未就绪，ASR 保持关闭）"
+	}
 	return nil
 }
 
@@ -518,9 +619,15 @@ func (a *App) applyViewLocked(view config.ConfigView) error {
 		snap = a.eng.Snapshot()
 		haveSnap = true
 	}
+	applied := view
+	asrForcedOff := false
 	if haveSnap {
+		// ASR is optional: when its service is not ready keep ASR off rather
+		// than rejecting the whole config, so EQ/vocal/denoise still apply.
 		if cfg.ASREnabled && snap.HaveStatus && !snap.StatusFlags.ASRReady {
-			return errors.New(a.asrUnavailableMessage())
+			cfg.ASREnabled = false
+			applied.ASR = false
+			asrForcedOff = true
 		}
 		if cfg.DenoiseEnabled && snap.HaveStatus && !snap.StatusFlags.NoiseReady {
 			return errors.New("尚未学习噪声谱：请先在“降噪”页面点击“学习噪声”")
@@ -531,25 +638,56 @@ func (a *App) applyViewLocked(view config.ConfigView) error {
 				if err != nil {
 					return err
 				}
-				a.cfg = cloneConfigView(view)
+				a.cfg = cloneConfigView(applied)
 				a.scheduleSaveLocked()
 				a.notice = fmt.Sprintf("已应用配置 #%d（本地模式）", seq)
+				if asrForcedOff {
+					a.notice += "；ASR 服务未就绪，ASR 保持关闭"
+				}
 				return nil
 			}
 			seq, err := a.eng.ApplyConfig(cfg)
 			if err != nil {
 				return err
 			}
-			a.cfg = cloneConfigView(view)
+			a.cfg = cloneConfigView(applied)
 			a.scheduleSaveLocked()
 			a.notice = fmt.Sprintf("已发送配置 #%d，等待板端 ACK", seq)
+			if asrForcedOff {
+				a.notice += "（ASR 未就绪，保持关闭）"
+			}
 			return nil
 		}
 	}
-	a.cfg = cloneConfigView(view)
+	// Local mode before the first Start has no engine snapshot yet, but the
+	// client already knows the shared ASR service health: keep ASR off when
+	// it is not ready instead of rejecting the rest of the configuration.
+	if !haveSnap && a.mode == modeLocal && cfg.ASREnabled {
+		asrReady := a.localASR.Checked && a.localASR.OK && a.localASR.URL == a.localASRURL
+		if !asrReady {
+			cfg.ASREnabled = false
+			applied.ASR = false
+			asrForcedOff = true
+		}
+	}
+	a.cfg = cloneConfigView(applied)
 	a.scheduleSaveLocked()
 	a.notice = "配置已保存，开始播放时生效"
+	if asrForcedOff {
+		a.notice += "（ASR 服务未就绪，ASR 保持关闭）"
+	}
 	return nil
+}
+
+// sanitizeASRForSnapshot forces ASR off when the service backing the current
+// mode is known to be unavailable (HaveStatus && !ASRReady). EQ, vocal
+// extraction, denoise and playback are independent of ASR and still apply.
+func sanitizeASRForSnapshot(cfg protocol.Config, snap client.State) (protocol.Config, bool) {
+	if cfg.ASREnabled && snap.HaveStatus && !snap.StatusFlags.ASRReady {
+		cfg.ASREnabled = false
+		return cfg, true
+	}
+	return cfg, false
 }
 
 // SetPreset applies one of the built-in EQ presets.
@@ -685,6 +823,7 @@ func (a *App) GetState() UIState {
 		LocalAddr:    localAddr,
 		LocalASRURL:  a.localASRURL,
 		LocalASR:     a.localASR,
+		ASRService:   a.asrServiceStateLocked(),
 		ASRLanguage:  a.asrLanguage,
 		Source:       a.source,
 		Config:       cloneConfigView(a.cfg),

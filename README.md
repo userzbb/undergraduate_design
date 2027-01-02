@@ -2,7 +2,7 @@
 
 全新音频项目（orphan 分支 `audio-link`）：Windows 11 Go 客户端 + AX7Z020 板端 Go 守护进程 + PL 自研 KWS NPU。
 
-- Windows 客户端 `audio-link.exe`：选择 WAV/MP3，经 UDP 实时把 48 kHz 立体声 PCM 发给板子并播放回传结果；提供连接/播放、滤波/EQ、人声提取、降噪、实时频谱、语音关键词页面。
+- Windows 客户端 `audio-link.exe`（React + Vite + TypeScript 前端，Wails v2）：支持 **板卡模式（UDP）**（把 48 kHz 立体声 PCM 发给 AX7Z020 并播放回传结果）与 **本地模式**（不连接开发板，客户端内置 DSP 复用 `internal/dsp` 并经 winmm 播放）。两种模式都提供连接/播放、滤波/EQ、人声提取、降噪、实时频谱与歌词字幕，并共用同一个本机 ASR HTTP 服务（默认 `http://127.0.0.1:8765`）。运行模式、地址、ASR 语言/文件夹与 DSP 配置保存在 `os.UserConfigDir()/audio-link/settings.json`；主题、侧边栏宽度与上次页面保存在界面 localStorage。
 - 板端 `audio-noded`：UDP 协议、biquad EQ、立体声中置人声提取、平稳谱减降噪、FFT 频谱、VAD/log-mel；KWS CNN 由 PL NPU 通过 AXI4-Lite `/dev/mem` 推理。
 - PL：AXI4-Lite `audio_npu`（`0x4000_0000`），int8 模型 2.35M MAC/次（10 关键词 + unknown）。
 - 新镜像：新 Vivado 工程 → XSA → SDT → 机器配置 → `meta-audio` layer → `.wic.xz` + `BOOT.BIN`。
@@ -13,6 +13,17 @@
 - “人声提取”是 **立体声中置声道 STFT 掩蔽**，不是 AI 音源分离。
 - “降噪”是 **平稳噪声谱减**（先学习 1 s 噪声），不是 AI 降噪。
 - 实时音频只走 UDP 直连（板 9100 / PC 9101）；SSH 仅部署/诊断。
+
+### 本机 ASR 服务（客户端一键管理）
+
+- `连接与诊断 → 本机 ASR 服务` 提供「启动本机 ASR 服务 / 停止本机 ASR 服务」开关与状态徽章（未配置 / 已停止 / 启动中 / 可用 / 错误）。
+- 首次使用在 `ASR 项目文件夹` 选择仓库中的 `asr/` 目录（必须包含 `pyproject.toml`、`uv.lock`、`server.py`，否则拒绝并提示原因）；路径保存在 `settings.json` 的 `asrDir` 字段，**不写死任何绝对路径**。若可执行文件或工作目录附近存在 `asr/` 目录，界面只把它作为候选路径建议，不会自动应用。
+- 启动命令（需要 PATH 中有 `uv`，工作目录为所选文件夹，子进程隐藏控制台并收集日志尾部）：
+  `uv run --project <asr-dir> --frozen [--extra gpu] python <asr-dir>/server.py --host 0.0.0.0 --port 8765`
+  仅当项目的 `pyproject.toml` 在 `[project.optional-dependencies]` 声明了 `gpu` extra 时才追加 `--extra gpu`（本仓库 `asr/` 未声明，因此不追加）。
+- 服务绑定 `0.0.0.0:8765`：本地模式用 `http://127.0.0.1:8765` 直接调用；板卡模式由板端通过 `--asr-url http://<PC 局域网 IP>:8765` 调用（需在防火墙放行入站 TCP 8765）。界面同时显示两种模式的端点。
+- 停止服务、关闭窗口或应用退出时会结束整个进程树；启动后轮询 `GET /health`，首次加载模型通常需要 10–20 秒，界面显示「启动中」，超时/进程提前退出显示「错误」与日志尾部，可重试。
+- ASR 是可选项：服务未就绪不会阻塞 EQ、人声提取、降噪、频谱与播放；应用配置时若 ASR 不可用，仅保持 ASR 关闭并在 ASR 卡片内提示，其余设置照常生效（板卡模式在收到首个 STATUS 后按板端 ASR 就绪情况决定是否启用 ASR）。
 
 ### Spec Kit
 

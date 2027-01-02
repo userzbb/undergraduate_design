@@ -49,9 +49,22 @@ func TestAppLocalModeDefaultsAndSwitching(t *testing.T) {
 	if err := app.SetConfig(view); err != nil {
 		t.Fatalf("SetConfig local idle: %v", err)
 	}
+	// ASR service not ready: vocal and vocal-fed-ASR flags still save, ASR
+	// itself is forced off instead of blocking the config.
 	got := app.GetConfig()
-	if !got.Vocal || !got.ASR || !got.ASRVocalSource {
-		t.Fatalf("stored config = %+v", got)
+	if !got.Vocal || got.ASR || !got.ASRVocalSource {
+		t.Fatalf("stored config with ASR down = %+v, want vocal+asrVocalSource kept, ASR off", got)
+	}
+	// Once the local ASR health is OK, ASR is saved normally.
+	app.mu.Lock()
+	app.localASR = LocalASRHealth{URL: app.localASRURL, Checked: true, OK: true}
+	app.mu.Unlock()
+	view.ASR = true
+	if err := app.SetConfig(view); err != nil {
+		t.Fatalf("SetConfig local idle with ASR ready: %v", err)
+	}
+	if got = app.GetConfig(); !got.Vocal || !got.ASR || !got.ASRVocalSource {
+		t.Fatalf("stored config with ASR ready = %+v", got)
 	}
 	if err := app.SetASRLanguage("中文"); err != nil {
 		t.Fatalf("SetASRLanguage local: %v", err)

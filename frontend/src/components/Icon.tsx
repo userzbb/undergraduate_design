@@ -24,7 +24,8 @@ export type IconName =
   | "info"
   | "reset"
   | "headphones"
-  | "clock";
+  | "clock"
+  | "folder";
 
 const PATHS: Record<IconName, ReactNode> = {
   play: <path d="M7.5 4.8v14.4L19.5 12 7.5 4.8Z" fill="currentColor" stroke="none" />,
@@ -112,6 +113,11 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <circle cx="12" cy="12" r="9" />
       <path d="M12 7v5.2l3.4 2" />
+    </>
+  ),
+  folder: (
+    <>
+      <path d="M3.5 7a2 2 0 0 1 2-2h3.6l2 2.2h6.4a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-14a2 2 0 0 1-2-2V7Z" />
     </>
   ),
 };

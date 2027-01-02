@@ -1,7 +1,7 @@
 // Typed wrapper around the Wails v2 bindings injected into the webview.
 // In a plain browser (vite dev / ?preview=1) the preview backend stands in.
 
-import type { ConfigView, PresetView, RunMode, SourceInfo, UIState } from "./types";
+import type { ASRServiceState, ConfigView, PresetView, RunMode, SourceInfo, UIState } from "./types";
 import type { WailsAppBindings } from "../wails";
 import { createPreviewBackend } from "./previewBackend";
 
@@ -15,6 +15,12 @@ export interface Backend {
   setLocalASRURL(url: string): Promise<void>;
   checkLocalASR(): Promise<void>;
   resetSettings(): Promise<void>;
+  getASRManagerState(): Promise<ASRServiceState>;
+  startLocalASR(): Promise<void>;
+  stopLocalASR(): Promise<void>;
+  pickASRFolder(): Promise<string>;
+  saveASRSettings(asrDir: string): Promise<void>;
+  onASRService(cb: (state: ASRServiceState) => void): () => void;
   start(): Promise<void>;
   pause(): Promise<void>;
   resume(): Promise<void>;
@@ -45,6 +51,19 @@ function wailsBackend(app: WailsAppBindings): Backend {
     setLocalASRURL: (url) => app.SetLocalASRURL(url),
     checkLocalASR: () => app.CheckLocalASR(),
     resetSettings: () => app.ResetSettings(),
+    getASRManagerState: () => app.GetASRManagerState(),
+    startLocalASR: () => app.StartLocalASR(),
+    stopLocalASR: () => app.StopLocalASR(),
+    pickASRFolder: () => app.PickASRFolder(),
+    saveASRSettings: (asrDir) => app.SaveASRSettings(asrDir),
+    onASRService(cb) {
+      const runtime = window.runtime;
+      if (!runtime) return () => {};
+      return runtime.EventsOn("asr-service", (...data: unknown[]) => {
+        const payload = data[0];
+        if (payload && typeof payload === "object") cb(payload as ASRServiceState);
+      });
+    },
     start: () => app.Start(),
     pause: () => app.Pause(),
     resume: () => app.Resume(),
@@ -75,6 +94,12 @@ function unavailableBackend(): Backend {
     setLocalASRURL: fail,
     checkLocalASR: fail,
     resetSettings: fail,
+    getASRManagerState: fail,
+    startLocalASR: fail,
+    stopLocalASR: fail,
+    pickASRFolder: fail,
+    saveASRSettings: fail,
+    onASRService: () => () => {},
     start: fail,
     pause: fail,
     resume: fail,

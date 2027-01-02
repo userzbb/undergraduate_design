@@ -6,6 +6,7 @@
 import type {
   ASRLanguage,
   ASRRecord,
+  ASRServiceState,
   ConfigView,
   PresetView,
   RunMode,
@@ -21,14 +22,23 @@ const PREVIEW_SETTINGS_KEY = "audio-link:previewSettings";
 const PREVIEW_SETTINGS_VERSION = 1;
 
 // Application settings persisted by the browser preview backend, mirroring
-// the Go backend's settings.json (mode, board, ASR URL/language, DSP config).
+// the Go backend's settings.json (mode, board, ASR URL/folder/language, DSP
+// config).
 interface PreviewSettings {
   version: number;
   mode: RunMode;
   board: string;
   localAsrUrl: string;
+  asrDir: string;
   asrLanguage: ASRLanguage;
   config: ConfigView;
+}
+
+// Preview-only folder validation: the browser cannot inspect the filesystem,
+// so a path whose final segment is "asr" stands in for the asr/ project.
+function isPreviewASRDir(path: string): boolean {
+  const trimmed = path.trim();
+  return trimmed.length > 0 && /(^|[\\/])asr[\\/]?$/i.test(trimmed);
 }
 
 function defaultPreviewConfig(): ConfigView {
@@ -98,12 +108,14 @@ function loadPreviewSettings(): PreviewSettings | null {
       typeof obj.localAsrUrl === "string" && /^https?:\/\/[^\s/]+$/i.test(obj.localAsrUrl)
         ? obj.localAsrUrl
         : PREVIEW_LOCAL_ASR;
+    const asrDir = typeof obj.asrDir === "string" && isPreviewASRDir(obj.asrDir) ? obj.asrDir.trim() : "";
     const lang: ASRLanguage = obj.asrLanguage === "zh" || obj.asrLanguage === "en" ? obj.asrLanguage : "auto";
     return {
       version: PREVIEW_SETTINGS_VERSION,
       mode,
       board,
       localAsrUrl,
+      asrDir,
       asrLanguage: lang,
       config: sanitizePreviewConfig(obj.config),
     };
@@ -169,6 +181,8 @@ export function createPreviewBackend(): Backend {
   let asrEvery = 0;
   let asrSeq = 0;
   let noiseProfile: number[] = new Array<number>(SPECTRUM_BINS).fill(0);
+  let serviceTimer: number | null = null;
+  const asrServiceListeners = new Set<(svc: ASRServiceState) => void>();
 
   const state: UIState = {
     target: DEFAULT_BOARD,
@@ -178,6 +192,18 @@ export function createPreviewBackend(): Backend {
     localAddr: "192.168.1.23:9101",
     localAsrUrl: PREVIEW_LOCAL_ASR,
     localAsr: { url: PREVIEW_LOCAL_ASR, ok: false, checked: false, message: "", latencyMs: 0 },
+    asrService: {
+      state: "stopped",
+      message: "本机 ASR 服务未启动",
+      asrDir: "",
+      configured: false,
+      suggestedDir: "",
+      localUrl: PREVIEW_LOCAL_ASR,
+      boardUrl: "http://192.168.1.23:8765",
+      port: 8765,
+      pid: 0,
+      logTail: [],
+    },
     session: 0,
     phase: "idle",
     connected: false,
@@ -291,6 +317,7 @@ export function createPreviewBackend(): Backend {
     state.board = restored.board;
     state.localAsrUrl = restored.localAsrUrl;
     state.localAsr = { url: restored.localAsrUrl, ok: false, checked: false, message: "", latencyMs: 0 };
+    state.asrService = { ...state.asrService, asrDir: restored.asrDir, configured: isPreviewASRDir(restored.asrDir) };
     state.asrLanguage = restored.asrLanguage;
     state.config = cloneConfig(restored.config);
   }
@@ -302,6 +329,7 @@ export function createPreviewBackend(): Backend {
         mode: state.mode,
         board: state.board,
         localAsrUrl: state.localAsrUrl,
+        asrDir: state.asrService.asrDir,
         asrLanguage: state.asrLanguage === "zh" || state.asrLanguage === "en" ? state.asrLanguage : "auto",
         config: cloneConfig(state.config),
       };
@@ -322,12 +350,25 @@ export function createPreviewBackend(): Backend {
     source: { ...state.source },
     config: cloneConfig(state.config),
     playerStats: { ...state.playerStats },
+    asrService: {
+      ...state.asrService,
+      logTail: state.asrService.logTail ? [...state.asrService.logTail] : [],
+    },
     spectrum: state.spectrum ? [...state.spectrum] : null,
   });
 
   const emit = () => {
     const snap = snapshot();
     listeners.forEach((cb) => cb(snap));
+  };
+
+  const emitASRService = () => {
+    if (!asrServiceListeners.size) return;
+    const svc: ASRServiceState = {
+      ...state.asrService,
+      logTail: state.asrService.logTail ? [...state.asrService.logTail] : [],
+    };
+    asrServiceListeners.forEach((cb) => cb(svc));
   };
 
   const active = () =>
@@ -502,19 +543,25 @@ export function createPreviewBackend(): Backend {
 
   const previewHealth = () => {
     const url = state.localAsrUrl;
-    const reachable = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(url);
-    state.localAsr = reachable
-      ? { url, ok: true, checked: true, message: "模型 whisper-small · cpu", latencyMs: 6 }
-      : {
-          url,
-          ok: false,
-          checked: true,
-          message: "无法连接（请确认本机 ASR 服务已启动）",
-          latencyMs: 0,
-        };
+    const svc = state.asrService;
+    let ok = false;
+    let message = "无法连接（请确认本机 ASR 服务已启动）";
+    if (url === PREVIEW_LOCAL_ASR) {
+      if (svc.state === "ready") {
+        ok = true;
+        message = "模型 fake-whisper · cpu";
+      } else if (svc.state === "starting") {
+        message = "本机 ASR 服务启动中，请稍候…";
+      } else if (svc.state === "error") {
+        message = svc.message || "本机 ASR 服务启动失败";
+      } else {
+        message = "无法连接（请在“本机 ASR 服务”中启动服务）";
+      }
+    }
+    state.localAsr = { url, ok, checked: true, message, latencyMs: ok ? 6 : 0 };
     if (state.mode === "local") {
-      state.statusFlags.asrReady = state.localAsr.ok;
-      if (!state.localAsr.ok) state.statusFlags.asrActive = false;
+      state.statusFlags.asrReady = ok;
+      if (!ok) state.statusFlags.asrActive = false;
     }
   };
 
@@ -524,6 +571,13 @@ export function createPreviewBackend(): Backend {
     async getState() {
       previewHealth();
       return snapshot();
+    },
+
+    async getASRManagerState() {
+      return {
+        ...state.asrService,
+        logTail: state.asrService.logTail ? [...state.asrService.logTail] : [],
+      };
     },
 
     async getPresets() {
@@ -565,6 +619,7 @@ export function createPreviewBackend(): Backend {
       state.target = mode === "local" ? "local" : state.board;
       state.bindAddr = mode === "local" ? "" : "0.0.0.0:9101";
       state.connected = false;
+      if (mode === "board") state.statusFlags.asrReady = true;
       previewHealth();
       state.notice =
         mode === "local"
@@ -576,12 +631,24 @@ export function createPreviewBackend(): Backend {
 
     async resetSettings() {
       if (active()) throw new Error("请先停止播放再恢复默认设置");
+      if (state.asrService.state === "starting" || state.asrService.state === "ready") {
+        throw new Error("请先停止本机 ASR 服务再恢复默认设置");
+      }
       state.mode = "board";
       state.target = DEFAULT_BOARD;
       state.bindAddr = "0.0.0.0:9101";
       state.board = DEFAULT_BOARD;
       state.localAsrUrl = PREVIEW_LOCAL_ASR;
       state.localAsr = { url: PREVIEW_LOCAL_ASR, ok: false, checked: false, message: "", latencyMs: 0 };
+      state.asrService = {
+        ...state.asrService,
+        state: "stopped",
+        message: "本机 ASR 服务未启动",
+        asrDir: "",
+        configured: false,
+        pid: 0,
+        logTail: [],
+      };
       state.asrLanguage = "auto";
       state.config = defaultPreviewConfig();
       state.connected = false;
@@ -589,6 +656,7 @@ export function createPreviewBackend(): Backend {
       state.notice = "已恢复默认设置";
       persistPreviewSettings();
       emit();
+      emitASRService();
     },
 
     async setLocalASRURL(raw: string) {
@@ -608,6 +676,93 @@ export function createPreviewBackend(): Backend {
       previewHealth();
       emit();
       if (!state.localAsr.ok) throw new Error("本机 ASR 服务不可用：" + state.localAsr.message);
+    },
+
+    async startLocalASR() {
+      if (!state.asrService.configured) {
+        throw new Error(
+          "未配置 ASR 项目文件夹：请先选择包含 pyproject.toml、uv.lock 与 server.py 的 asr 文件夹",
+        );
+      }
+      if (state.asrService.state === "starting" || state.asrService.state === "ready") return;
+      if (serviceTimer !== null) {
+        window.clearTimeout(serviceTimer);
+        serviceTimer = null;
+      }
+      state.asrService = {
+        ...state.asrService,
+        state: "starting",
+        message: "正在启动本机 ASR 服务，首次加载模型可能需要 10–20 秒…",
+        pid: 4321,
+        logTail: [
+          "[preview] uv run --project <asr> --frozen python server.py --host 0.0.0.0 --port 8765",
+          "[preview] loading model…",
+        ],
+      };
+      state.notice = "正在启动本机 ASR 服务…";
+      previewHealth();
+      emit();
+      emitASRService();
+      serviceTimer = window.setTimeout(() => {
+        serviceTimer = null;
+        if (state.asrService.state !== "starting") return;
+        state.asrService = {
+          ...state.asrService,
+          state: "ready",
+          message: "本机 ASR 服务已就绪",
+          logTail: [...(state.asrService.logTail ?? []), "[preview] Uvicorn running on http://0.0.0.0:8765"],
+        };
+        state.notice = "本机 ASR 服务已就绪";
+        previewHealth();
+        emit();
+        emitASRService();
+      }, 1300);
+    },
+
+    async stopLocalASR() {
+      if (serviceTimer !== null) {
+        window.clearTimeout(serviceTimer);
+        serviceTimer = null;
+      }
+      state.asrService = {
+        ...state.asrService,
+        state: "stopped",
+        message: "本机 ASR 服务已停止",
+        pid: 0,
+      };
+      state.notice = "本机 ASR 服务已停止";
+      previewHealth();
+      emit();
+      emitASRService();
+    },
+
+    async pickASRFolder() {
+      if (state.asrService.state === "starting" || state.asrService.state === "ready") {
+        throw new Error("请先停止本机 ASR 服务再修改 ASR 项目文件夹");
+      }
+      return "./asr";
+    },
+
+    async saveASRSettings(raw: string) {
+      if (state.asrService.state === "starting" || state.asrService.state === "ready") {
+        throw new Error("请先停止本机 ASR 服务再修改 ASR 项目文件夹");
+      }
+      const dir = raw.trim();
+      if (!dir) {
+        throw new Error(
+          "未配置 ASR 项目文件夹：请选择包含 pyproject.toml、uv.lock 与 server.py 的目录（仓库中的 asr/ 目录）",
+        );
+      }
+      if (!isPreviewASRDir(dir)) {
+        throw new Error(
+          `ASR 项目文件夹缺少 pyproject.toml、uv.lock 或 server.py：${dir}（应指向仓库中的 asr/ 目录）`,
+        );
+      }
+      state.asrService = { ...state.asrService, asrDir: dir, configured: true };
+      state.notice = "ASR 项目文件夹已保存";
+      persistPreviewSettings();
+      emit();
+      emitASRService();
     },
 
     async setBoardAddress(addr: string) {
@@ -632,8 +787,13 @@ export function createPreviewBackend(): Backend {
       if (state.config.denoise) {
         state.config.denoise = false;
       }
+      if (state.mode === "local") previewHealth();
       state.statusFlags.asrReady =
         state.mode === "local" ? state.localAsr.checked && state.localAsr.ok : true;
+      if (state.config.asr && !state.statusFlags.asrReady) {
+        // Mirror the backend: unavailable ASR never blocks Start; ASR stays off.
+        state.config.asr = false;
+      }
       state.target = state.mode === "local" ? "local" : state.board;
       state.bindAddr = state.mode === "local" ? "" : "0.0.0.0:9101";
       session = session + 1;
@@ -748,8 +908,17 @@ export function createPreviewBackend(): Backend {
         if (s.gainDb < -24 || s.gainDb > 24) throw new Error("配置参数无效：增益应在 -24..24 dB");
       }
       if (!next.preset) next.preset = "custom";
-      if (next.asr && state.haveStatus && !state.statusFlags.asrReady) {
-        throw new Error("ASR 服务不可用：请确认板端已配置 --asr-url 且本机 ASR 服务已启动");
+      // ASR is optional: when its service is not ready keep ASR off instead
+      // of rejecting EQ/vocal/denoise changes.
+      let asrForcedOff = false;
+      if (next.asr) {
+        const snapUnavailable = state.haveStatus && !state.statusFlags.asrReady;
+        const localUnavailable =
+          state.mode === "local" && !(state.localAsr.checked && state.localAsr.ok);
+        if (snapUnavailable || localUnavailable) {
+          next.asr = false;
+          asrForcedOff = true;
+        }
       }
       if (next.denoise && state.haveStatus && !state.statusFlags.noiseReady) {
         throw new Error("尚未学习噪声谱：请先在“降噪”页面点击“学习噪声”");
@@ -764,7 +933,9 @@ export function createPreviewBackend(): Backend {
         state.configSeq = seq;
         state.configPending = true;
         state.configPendingSeq = seq;
-        state.notice = `已发送配置 #${seq}，等待板端 ACK`;
+        state.notice = asrForcedOff
+          ? `已发送配置 #${seq}，等待板端 ACK（ASR 未就绪，保持关闭）`
+          : `已发送配置 #${seq}，等待板端 ACK`;
         emit();
         if (ackTimer !== null) window.clearTimeout(ackTimer);
         ackTimer = window.setTimeout(() => {
@@ -772,7 +943,9 @@ export function createPreviewBackend(): Backend {
           finishAck(seq, 0, "ok", tick * 50);
         }, 80);
       } else {
-        state.notice = "配置已保存，开始播放时生效";
+        state.notice = asrForcedOff
+          ? "配置已保存，开始播放时生效（ASR 服务未就绪，ASR 保持关闭）"
+          : "配置已保存，开始播放时生效";
         applyConfigToBoard(next);
         emit();
       }
@@ -832,6 +1005,13 @@ export function createPreviewBackend(): Backend {
     onState(cb: (s: UIState) => void) {
       listeners.add(cb);
       return () => listeners.delete(cb);
+    },
+
+    onASRService(cb: (svc: ASRServiceState) => void) {
+      asrServiceListeners.add(cb);
+      return () => {
+        asrServiceListeners.delete(cb);
+      };
     },
   };
 

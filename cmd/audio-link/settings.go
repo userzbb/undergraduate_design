@@ -34,6 +34,7 @@ type Settings struct {
 	Mode           string            `json:"mode"`
 	Board          string            `json:"board"`
 	LocalASRURL    string            `json:"localAsrUrl"`
+	ASRDir         string            `json:"asrDir,omitempty"`
 	ASRLanguage    string            `json:"asrLanguage"`
 	Config         config.ConfigView `json:"config"`
 	LastSourcePath string            `json:"lastSourcePath,omitempty"`
@@ -83,6 +84,12 @@ func normalizeSettings(in Settings) Settings {
 	if url := strings.TrimRight(strings.TrimSpace(in.LocalASRURL), "/"); url != "" {
 		if _, err := asr.NewClient(url, "auto", 0); err == nil {
 			out.LocalASRURL = url
+		}
+	}
+	if dir := strings.TrimSpace(in.ASRDir); dir != "" {
+		cleaned := filepath.Clean(dir)
+		if validateASRDir(cleaned) == nil {
+			out.ASRDir = cleaned
 		}
 	}
 	if lang, err := config.NormalizeASRLanguage(in.ASRLanguage); err == nil {
@@ -261,6 +268,7 @@ func (a *App) currentSettingsLocked() Settings {
 		Mode:           a.mode,
 		Board:          a.board,
 		LocalASRURL:    a.localASRURL,
+		ASRDir:         a.asrDir,
 		ASRLanguage:    a.asrLanguage,
 		Config:         cloneConfigView(a.cfg),
 		LastSourcePath: a.lastSourcePath,
@@ -323,17 +331,23 @@ func newAppWithSettingsPath(path string) *App {
 	if lang == "" {
 		lang = "auto"
 	}
-	return &App{
+	app := &App{
 		board:          s.Board,
 		localAddr:      resolveLocalAddr(s.Board, "0.0.0.0:9101"),
+		lanIP:          lanIPv4(s.Board),
 		mode:           s.Mode,
 		localASRURL:    s.LocalASRURL,
 		localASR:       LocalASRHealth{URL: s.LocalASRURL},
+		asrDir:         s.ASRDir,
+		asrConfigured:  s.ASRDir != "" && validateASRDir(s.ASRDir) == nil,
+		asrSuggested:   suggestASRDir(),
 		cfg:            cloneConfigView(s.Config),
 		asrLanguage:    lang,
 		lastSourcePath: s.LastSourcePath,
 		settingsPath:   path,
 	}
+	app.asrService = newASRServiceManager(asrServiceOptions{onChange: app.onASRServiceChange})
+	return app
 }
 
 // applySettingsLocked applies a normalized Settings to an idle App and
@@ -342,8 +356,11 @@ func (a *App) applySettingsLocked(s Settings) {
 	a.mode = s.Mode
 	a.board = s.Board
 	a.localAddr = resolveLocalAddr(s.Board, "0.0.0.0:9101")
+	a.lanIP = lanIPv4(s.Board)
 	a.localASRURL = s.LocalASRURL
 	a.localASR = LocalASRHealth{URL: s.LocalASRURL}
+	a.asrDir = s.ASRDir
+	a.asrConfigured = s.ASRDir != "" && validateASRDir(s.ASRDir) == nil
 	a.asrLanguage = s.ASRLanguage
 	a.cfg = cloneConfigView(s.Config)
 	a.lastSourcePath = s.LastSourcePath
@@ -360,6 +377,10 @@ func (a *App) ResetSettings() error {
 	if a.eng != nil && isActivePhase(a.eng.Snapshot().Phase) {
 		a.mu.Unlock()
 		return errors.New("请先停止播放再恢复默认设置")
+	}
+	if a.asrServiceActiveLocked() {
+		a.mu.Unlock()
+		return errors.New("请先停止本机 ASR 服务再恢复默认设置")
 	}
 	if a.local != nil {
 		a.local.Stop()

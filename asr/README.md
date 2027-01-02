@@ -49,6 +49,13 @@ uv sync
 uv run python server.py --model small --device auto
 ```
 
+The desktop client can also start/stop this service from **连接与诊断 → 本机 ASR 服务**:
+pick the `asr/` folder (it must contain `pyproject.toml`, `uv.lock` and `server.py`) and flip the switch. The client runs
+`uv run --project <asr-dir> --frozen python server.py --host 0.0.0.0 --port 8765` in that folder, hides the child console,
+polls `/health` until ready and kills the whole process tree on stop or app exit. No path is hardcoded; the folder is stored
+in the client's `settings.json` (`asrDir`). Local mode calls `http://127.0.0.1:8765` directly; board mode uses
+`--asr-url http://<PC-LAN-IP>:8765`.
+
 Useful flags (override env vars):
 
 ```text
