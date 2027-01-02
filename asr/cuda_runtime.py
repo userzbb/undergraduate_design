@@ -100,7 +100,7 @@ def register_cuda_dll_dirs(dirs) -> list[str]:
                 _DLL_HANDLES.append(os.add_dll_directory(d))
             except (AttributeError, OSError):
                 pass
-            os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+        os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
     return list(_REGISTERED)
 
 
