@@ -2,7 +2,7 @@ SUMMARY = "Zynq Audio Studio board daemon (prebuilt static Go binary)"
 DESCRIPTION = "Installs the prebuilt audio-noded daemon, its systemd unit, config, static eth0 network and SSH authorized_keys."
 LICENSE = "CLOSED"
 
-# Text assets are unpacked into ${WORKDIR}; the prebuilt binary is staged
+# Text assets are unpacked into ${UNPACKDIR}; the prebuilt binary is staged
 # directly into this recipe's files/ directory by scripts/build-board.sh and
 # is intentionally not listed in SRC_URI so a missing binary produces a clear
 # task-time error below.
@@ -12,8 +12,6 @@ SRC_URI = " \
     file://10-eth0-static.network \
     file://authorized_keys \
 "
-S = "${WORKDIR}"
-
 inherit systemd
 
 # SSH login user/home and numeric ownership used for the installed
@@ -58,19 +56,19 @@ do_install() {
 
     # systemd service (root:root, 0644); enabled by systemd.bbclass.
     install -d -m 0755 ${D}${systemd_system_unitdir}
-    install -m 0644 ${WORKDIR}/audio-noded.service ${D}${systemd_system_unitdir}/audio-noded.service
+    install -m 0644 ${UNPACKDIR}/audio-noded.service ${D}${systemd_system_unitdir}/audio-noded.service
 
     # Runtime config (root:root, 0644).
     install -d -m 0755 ${D}${sysconfdir}/audio-noded
-    install -m 0644 ${WORKDIR}/config.json ${D}${sysconfdir}/audio-noded/config.json
+    install -m 0644 ${UNPACKDIR}/config.json ${D}${sysconfdir}/audio-noded/config.json
 
     # systemd-networkd static configuration for eth0 (root:root, 0644).
     install -d -m 0755 ${D}${sysconfdir}/systemd/network
-    install -m 0644 ${WORKDIR}/10-eth0-static.network ${D}${sysconfdir}/systemd/network/10-eth0-static.network
+    install -m 0644 ${UNPACKDIR}/10-eth0-static.network ${D}${sysconfdir}/systemd/network/10-eth0-static.network
 
     # Public-only SSH key for amd-edf: dir 0700, file 0600, owned by the
     # login user so OpenSSH StrictModes accepts the key.
     install -d -m 0755 -o ${AUDIO_SSH_UID} -g ${AUDIO_SSH_GID} ${D}/home/${AUDIO_SSH_USER}
     install -d -m 0700 -o ${AUDIO_SSH_UID} -g ${AUDIO_SSH_GID} ${D}/home/${AUDIO_SSH_USER}/.ssh
-    install -m 0600 -o ${AUDIO_SSH_UID} -g ${AUDIO_SSH_GID} ${WORKDIR}/authorized_keys ${D}/home/${AUDIO_SSH_USER}/.ssh/authorized_keys
+    install -m 0600 -o ${AUDIO_SSH_UID} -g ${AUDIO_SSH_GID} ${UNPACKDIR}/authorized_keys ${D}/home/${AUDIO_SSH_USER}/.ssh/authorized_keys
 }
