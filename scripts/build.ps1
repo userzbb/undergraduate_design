@@ -32,13 +32,20 @@ if (-not (Test-Path (Join-Path $RepoRoot 'frontend/package.json'))) {
     Fail 'frontend/package.json not found; the Wails frontend must exist before building audio-link.exe'
 }
 
-Write-Host '==> wails build -platform windows/amd64'
-& $wails.Source build -platform windows/amd64
-if ($LASTEXITCODE -ne 0) {
-    Fail "wails build failed with exit code $LASTEXITCODE"
+$appDir = Join-Path $RepoRoot 'cmd/audio-link'
+
+Write-Host '==> wails build -platform windows/amd64 (cmd/audio-link)'
+Push-Location $appDir
+try {
+    & $wails.Source build -platform windows/amd64
+    if ($LASTEXITCODE -ne 0) {
+        Fail "wails build failed with exit code $LASTEXITCODE"
+    }
+} finally {
+    Pop-Location
 }
 
-$linkExe = Join-Path $RepoRoot 'build/bin/audio-link.exe'
+$linkExe = Join-Path $appDir 'build/bin/audio-link.exe'
 if (-not (Test-Path $linkExe)) {
     Fail "expected Wails output not found: $linkExe"
 }

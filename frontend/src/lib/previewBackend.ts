@@ -1,0 +1,839 @@
+// Browser preview backend. Only used outside Wails (vite dev or ?preview=1)
+// so the interface can be inspected and screenshotted without a board. It
+// mirrors the Go App contract, including validation errors and the 20 Hz
+// "audio-state" stream, with synthetic audio/spectrum/subtitles.
+
+import type {
+  ASRLanguage,
+  ASRRecord,
+  ConfigView,
+  PresetView,
+  RunMode,
+  StageView,
+  UIState,
+} from "./types";
+import { SPECTRUM_BINS } from "./format";
+import { cloneConfig } from "./config";
+import type { Backend } from "./bridge";
+
+const PREVIEW_LOCAL_ASR = "http://127.0.0.1:8765";
+const PREVIEW_SETTINGS_KEY = "audio-link:previewSettings";
+const PREVIEW_SETTINGS_VERSION = 1;
+
+// Application settings persisted by the browser preview backend, mirroring
+// the Go backend's settings.json (mode, board, ASR URL/language, DSP config).
+interface PreviewSettings {
+  version: number;
+  mode: RunMode;
+  board: string;
+  localAsrUrl: string;
+  asrLanguage: ASRLanguage;
+  config: ConfigView;
+}
+
+function defaultPreviewConfig(): ConfigView {
+  return {
+    preset: "bypass",
+    vocal: false,
+    denoise: false,
+    denoiseStrength: 0,
+    asr: false,
+    asrVocalSource: false,
+    stages: [],
+  };
+}
+
+function clampNum(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
+
+function sanitizePreviewConfig(value: unknown): ConfigView {
+  const out = defaultPreviewConfig();
+  if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+  const obj = value as Record<string, unknown>;
+  const preset = typeof obj.preset === "string" ? obj.preset : "";
+  out.preset = PRESETS.some((p) => p.id === preset) ? preset : "custom";
+  out.vocal = obj.vocal === true;
+  out.denoise = obj.denoise === true;
+  out.denoiseStrength = Math.round(clampNum(obj.denoiseStrength, 0, 100, 0));
+  out.asr = obj.asr === true;
+  out.asrVocalSource = obj.asrVocalSource === true;
+  if (Array.isArray(obj.stages)) {
+    for (const raw of obj.stages.slice(0, 6)) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+      const st = raw as Record<string, unknown>;
+      const type = clampNum(st.type, 0, 5, -1);
+      if (!Number.isInteger(type) || type < 0) continue;
+      const fcHz = clampNum(st.fcHz, 20, 20000, NaN);
+      const q = clampNum(st.q, 0.1, 20, NaN);
+      const gainDb = clampNum(st.gainDb, -24, 24, NaN);
+      if (!Number.isFinite(fcHz) || !Number.isFinite(q) || !Number.isFinite(gainDb)) continue;
+      out.stages = out.stages ?? [];
+      out.stages.push({
+        enabled: st.enabled !== false,
+        type,
+        typeName: ["LP", "HP", "BP", "PEQ", "LOWSHELF", "HIGHSHELF"][type],
+        fcHz,
+        q,
+        gainDb,
+      });
+    }
+  }
+  return out;
+}
+
+function loadPreviewSettings(): PreviewSettings | null {
+  try {
+    const raw = localStorage.getItem(PREVIEW_SETTINGS_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const obj = parsed as Record<string, unknown>;
+    if (obj.version !== PREVIEW_SETTINGS_VERSION) return null;
+    const mode: RunMode = obj.mode === "local" ? "local" : "board";
+    const board =
+      typeof obj.board === "string" && /^[^\s:]+:\d{1,5}$/.test(obj.board) ? obj.board : DEFAULT_BOARD;
+    const localAsrUrl =
+      typeof obj.localAsrUrl === "string" && /^https?:\/\/[^\s/]+$/i.test(obj.localAsrUrl)
+        ? obj.localAsrUrl
+        : PREVIEW_LOCAL_ASR;
+    const lang: ASRLanguage = obj.asrLanguage === "zh" || obj.asrLanguage === "en" ? obj.asrLanguage : "auto";
+    return {
+      version: PREVIEW_SETTINGS_VERSION,
+      mode,
+      board,
+      localAsrUrl,
+      asrLanguage: lang,
+      config: sanitizePreviewConfig(obj.config),
+    };
+  } catch {
+    return null;
+  }
+}
+
+const DEFAULT_BOARD = "192.168.7.2:9100";
+
+function stage(type: number, fcHz: number, q: number, gainDb: number): StageView {
+  const names: Record<number, string> = {
+    0: "LP",
+    1: "HP",
+    2: "BP",
+    3: "PEQ",
+    4: "LOWSHELF",
+    5: "HIGHSHELF",
+  };
+  return { enabled: true, type, typeName: names[type] ?? "LP", fcHz, q, gainDb };
+}
+
+const PRESETS: PresetView[] = [
+  { id: "bypass", name: "Bypass", stages: [] },
+  { id: "lowpass_1k", name: "低通 1 kHz", stages: [stage(0, 1000, 0.70710678, 0)] },
+  { id: "highpass_200", name: "高通 200 Hz", stages: [stage(1, 200, 0.70710678, 0)] },
+  {
+    id: "telephone",
+    name: "电话带宽",
+    stages: [stage(1, 300, 0.70710678, 0), stage(0, 3400, 0.70710678, 0)],
+  },
+  { id: "bass_boost", name: "低音增强", stages: [stage(4, 120, 0.70710678, 6)] },
+  {
+    id: "vocal_presence",
+    name: "人声增强",
+    stages: [stage(1, 80, 0.70710678, 0), stage(3, 2500, 1.0, 4)],
+  },
+  { id: "custom", name: "自定义", stages: [] },
+];
+
+const SENTENCES: Record<"zh" | "en", string[]> = {
+  zh: [
+    "今天天气不错，我们先用一段测试音频确认整条链路。",
+    "人声提取已经开启，中置声道被保留下来。",
+    "板卡连接正常，网络往返延迟大约十二毫秒。",
+    "降噪学习完成后，可以继续调整滤波器和增益。",
+  ],
+  en: [
+    "The quick brown fox jumps over the lazy dog.",
+    "Vocal extraction is active for the current session.",
+    "The board link is stable at twelve milliseconds of latency.",
+    "Noise reduction is ready after the profile has been learned.",
+  ],
+};
+
+export function createPreviewBackend(): Backend {
+  const listeners = new Set<(s: UIState) => void>();
+  let timer: number | null = null;
+  let session = 0;
+  let tick = 0;
+  let ackTimer: number | null = null;
+  let learnTimer: number | null = null;
+  let asrEvery = 0;
+  let asrSeq = 0;
+  let noiseProfile: number[] = new Array<number>(SPECTRUM_BINS).fill(0);
+
+  const state: UIState = {
+    target: DEFAULT_BOARD,
+    bindAddr: "0.0.0.0:9101",
+    board: DEFAULT_BOARD,
+    mode: "board",
+    localAddr: "192.168.1.23:9101",
+    localAsrUrl: PREVIEW_LOCAL_ASR,
+    localAsr: { url: PREVIEW_LOCAL_ASR, ok: false, checked: false, message: "", latencyMs: 0 },
+    session: 0,
+    phase: "idle",
+    connected: false,
+    paused: false,
+    rttMs: 0,
+    boardMs: 0,
+    status: {
+      uptimeMs: 0,
+      session: 0,
+      rxAudioPackets: 0,
+      rxLost: 0,
+      rxReordered: 0,
+      txAudioPackets: 0,
+      txDropped: 0,
+      processingUsAvg: 0,
+      processingUsMax: 0,
+      clippedSamples: 0,
+      flags: 0,
+      configSeq: 0,
+      modelVersion: 0,
+    },
+    haveStatus: false,
+    statusFlags: {
+      plReady: false,
+      noiseReady: false,
+      noiseLearning: false,
+      asrReady: true,
+      streamActive: false,
+      denoiseActive: false,
+      vocalActive: false,
+      asrActive: false,
+    },
+    configSeq: 0,
+    boardConfigSeq: 0,
+    configPending: false,
+    configPendingSeq: 0,
+    lastAck: { refType: 0, refSeq: 0, status: 0, ok: false, timeout: false, message: "", atMs: 0 },
+    haveAck: false,
+    spectrumSampleIndex: 0,
+    spectrum: null,
+    haveSpectrum: false,
+    asr: {
+      resultSeq: 0,
+      windowStartMs: 0,
+      windowEndMs: 0,
+      textLen: 0,
+      status: 2,
+      flags: 0,
+      final: false,
+      language: "",
+      text: "",
+      atMs: 0,
+    },
+    haveASR: false,
+    asrHistory: [],
+    levels: { L: 0, R: 0, M: 0, S: 0 },
+    txAudioPackets: 0,
+    txDataBlocks: 0,
+    txZeroBlocks: 0,
+    rxAudioPackets: 0,
+    rxBlocks: 0,
+    rxMissing: 0,
+    underruns: 0,
+    late: 0,
+    duplicate: 0,
+    reordered: 0,
+    badPackets: 0,
+    sessionMismatch: 0,
+    sendErrors: 0,
+    jitterBuffered: 0,
+    jitterStarted: false,
+    inputBlocksTotal: 0,
+    inputBlocksSent: 0,
+    totalTxAudio: 0,
+    estimatedLatencyMs: 0,
+    lastError: "",
+    asrLanguage: "auto",
+    source: {
+      selected: false,
+      path: "",
+      name: "",
+      format: "",
+      decoder: "",
+      sampleRate: 0,
+      channels: 0,
+      frames: 0,
+      durationMs: 0,
+      blocks: 0,
+      mono: false,
+      monoWarning: "",
+    },
+    config: {
+      preset: "bypass",
+      vocal: false,
+      denoise: false,
+      denoiseStrength: 0,
+      asr: false,
+      asrVocalSource: false,
+      stages: [],
+    },
+    notice: "",
+    playerActive: true,
+    playerStats: { written: 0, queued: 0, overruns: 0, underruns: 0, paused: false },
+  };
+
+  const restored = loadPreviewSettings();
+  if (restored) {
+    state.mode = restored.mode;
+    state.target = restored.mode === "local" ? "local" : restored.board;
+    state.bindAddr = restored.mode === "local" ? "" : "0.0.0.0:9101";
+    state.board = restored.board;
+    state.localAsrUrl = restored.localAsrUrl;
+    state.localAsr = { url: restored.localAsrUrl, ok: false, checked: false, message: "", latencyMs: 0 };
+    state.asrLanguage = restored.asrLanguage;
+    state.config = cloneConfig(restored.config);
+  }
+
+  const persistPreviewSettings = () => {
+    try {
+      const data: PreviewSettings = {
+        version: PREVIEW_SETTINGS_VERSION,
+        mode: state.mode,
+        board: state.board,
+        localAsrUrl: state.localAsrUrl,
+        asrLanguage: state.asrLanguage === "zh" || state.asrLanguage === "en" ? state.asrLanguage : "auto",
+        config: cloneConfig(state.config),
+      };
+      localStorage.setItem(PREVIEW_SETTINGS_KEY, JSON.stringify(data));
+    } catch {
+      // storage unavailable: keep session-only state
+    }
+  };
+
+  const snapshot = (): UIState => ({
+    ...state,
+    status: { ...state.status },
+    statusFlags: { ...state.statusFlags },
+    lastAck: { ...state.lastAck },
+    levels: { ...state.levels },
+    asr: { ...state.asr },
+    asrHistory: (state.asrHistory ?? []).map((r) => ({ ...r })),
+    source: { ...state.source },
+    config: cloneConfig(state.config),
+    playerStats: { ...state.playerStats },
+    spectrum: state.spectrum ? [...state.spectrum] : null,
+  });
+
+  const emit = () => {
+    const snap = snapshot();
+    listeners.forEach((cb) => cb(snap));
+  };
+
+  const active = () =>
+    state.phase === "streaming" || state.phase === "paused" || state.phase === "finishing";
+
+  const synthesizeSpectrum = (sampleIndex: number): number[] => {
+    const out = new Array<number>(SPECTRUM_BINS);
+    const t = sampleIndex / 48000;
+    const tilt = 0.55 + 0.15 * Math.sin(t * 1.7);
+    for (let k = 0; k < SPECTRUM_BINS; k++) {
+      const f = k * 46.875;
+      if (f < 30) {
+        out[k] = 0;
+        continue;
+      }
+      // Base shelf plus voice-like formants at ~240 Hz, ~760 Hz, ~2.1 kHz.
+      let db = -88 + 26 * Math.exp(-f / 900) + 8 * Math.exp(-f / 5200);
+      const bump = (fc: number, bw: number, gain: number) =>
+        gain * Math.exp(-Math.pow((f - fc) / bw, 2));
+      db += bump(240 + 14 * Math.sin(t * 2.3), 70, 30 * tilt);
+      db += bump(760 + 40 * Math.sin(t * 1.1), 190, 26 * tilt);
+      db += bump(2150, 420, 15 * (0.6 + 0.4 * Math.sin(t * 3.1)));
+      db += bump(4200, 900, 6 * (0.5 + 0.5 * Math.sin(t * 1.9 + 1)));
+      db += 2.2 * Math.sin(k * 0.21 + t * 4) + 1.4 * Math.sin(k * 0.53 - t * 2.7);
+      db -= 26 * Math.exp(-Math.pow((f - 9000) / 2600, 2));
+      if (state.config.asr || state.config.vocal) db += bump(1400, 500, 3);
+      const mag = Math.round(65535 * Math.pow(10, Math.max(-100, Math.min(0, db)) / 20));
+      out[k] = Math.max(0, Math.min(65535, mag));
+      if (state.statusFlags.noiseReady) noiseProfile[k] = noiseProfile[k] * 0.9 + out[k] * 0.1;
+    }
+    return out;
+  };
+
+  const pushASR = (nowMs: number) => {
+    const windowMs = 3000;
+    const end = Math.max(windowMs, state.inputBlocksSent * 5);
+    const start = end - windowMs;
+    const lang: "zh" | "en" =
+      state.asrLanguage === "zh" ? "zh" : state.asrLanguage === "en" ? "en" : asrSeq % 3 === 2 ? "en" : "zh";
+    const empty = asrSeq > 0 && asrSeq % 6 === 5;
+    const text = empty ? "" : SENTENCES[lang][asrSeq % SENTENCES[lang].length];
+    const rec: ASRRecord = {
+      resultSeq: ++asrSeq,
+      windowStartMs: start,
+      windowEndMs: end,
+      textLen: text.length,
+      status: empty ? 2 : 0,
+      flags: 1,
+      final: true,
+      language: lang,
+      text,
+      atMs: nowMs,
+    };
+    state.asr = rec;
+    state.haveASR = true;
+    const hist = [...(state.asrHistory ?? []), rec];
+    state.asrHistory = hist.slice(-20);
+    state.statusFlags.asrActive = true;
+  };
+
+  const applyConfigToBoard = (cfg: ConfigView) => {
+    state.statusFlags.vocalActive = cfg.vocal && state.phase !== "idle";
+    state.statusFlags.denoiseActive = cfg.denoise && state.statusFlags.noiseReady && active();
+    state.statusFlags.asrActive = cfg.asr && state.statusFlags.asrReady && active();
+    state.status.configSeq = state.configSeq;
+    state.boardConfigSeq = state.configSeq;
+    state.status.flags = 0;
+  };
+
+  const finishAck = (seq: number, status: number, message: string, nowMs: number) => {
+    state.configPending = false;
+    state.lastAck = {
+      refType: 3,
+      refSeq: seq,
+      status,
+      ok: status === 0,
+      timeout: false,
+      message,
+      atMs: nowMs,
+    };
+    state.haveAck = true;
+    if (status === 0) {
+      state.boardConfigSeq = seq;
+      applyConfigToBoard(state.config);
+    } else {
+      state.lastError = message;
+    }
+    emit();
+  };
+
+  const tickOnce = () => {
+    if (!listeners.size) return;
+    tick++;
+    const now = 5000 + tick * 50;
+    state.status.uptimeMs = now;
+    if (state.phase === "streaming") {
+      const step = 10; // 10 × 5 ms blocks per 50 ms
+      state.inputBlocksSent = Math.min(state.inputBlocksTotal, state.inputBlocksSent + step);
+      state.txAudioPackets += step;
+      state.txDataBlocks += step;
+      state.txZeroBlocks = Math.max(0, state.inputBlocksSent - state.inputBlocksTotal);
+      state.totalTxAudio += step;
+      state.rxAudioPackets += step;
+      state.rxBlocks += step;
+      state.status.rxAudioPackets += step;
+      state.status.txAudioPackets += step;
+      state.status.rxLost = state.rxMissing;
+      state.status.rxReordered = state.reordered;
+      state.status.processingUsAvg = 38 + Math.round(4 * Math.sin(tick / 9));
+      state.status.processingUsMax = 74;
+      state.playerStats.written += step;
+      state.playerStats.queued = 2;
+
+      const breath = 0.5 + 0.5 * Math.sin(tick / 7);
+      const l = 0.18 + 0.22 * breath + 0.03 * Math.sin(tick / 2.1);
+      state.levels = {
+        L: l,
+        R: l * 0.94,
+        M: 0.2 + 0.25 * breath,
+        S: 0.05 + 0.04 * breath,
+      };
+      if (state.config.vocal) {
+        state.levels.S *= 0.25;
+        state.levels.M *= 1.1;
+      }
+      state.spectrumSampleIndex += 240;
+      state.spectrum = synthesizeSpectrum(state.spectrumSampleIndex);
+      state.haveSpectrum = true;
+      const rttBase = 11 + Math.round(1.5 * Math.sin(tick / 11));
+      state.rttMs = rttBase;
+    } else if (state.phase === "finished") {
+      state.levels = { L: 0, R: 0, M: 0, S: 0 };
+    }
+
+    if (state.phase === "streaming" && state.config.asr && state.statusFlags.asrReady) {
+      asrEvery++;
+      if (asrEvery >= 44) {
+        asrEvery = 0;
+        pushASR(now);
+      }
+    }
+
+    if (state.phase === "streaming" && state.inputBlocksSent >= state.inputBlocksTotal && state.inputBlocksTotal > 0) {
+      state.phase = "finishing";
+      window.setTimeout(() => {
+        if (state.phase === "finishing") {
+          state.phase = "finished";
+          state.statusFlags.streamActive = false;
+          state.statusFlags.denoiseActive = false;
+          state.statusFlags.asrActive = false;
+          state.paused = false;
+          stopTimer();
+          emit();
+        }
+      }, 450);
+    }
+    emit();
+  };
+
+  const startTimer = () => {
+    if (timer === null) {
+      timer = window.setInterval(tickOnce, 50);
+    }
+  };
+
+  const stopTimer = () => {
+    if (timer !== null) {
+      window.clearInterval(timer);
+      timer = null;
+    }
+  };
+
+  const previewHealth = () => {
+    const url = state.localAsrUrl;
+    const reachable = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(url);
+    state.localAsr = reachable
+      ? { url, ok: true, checked: true, message: "模型 whisper-small · cpu", latencyMs: 6 }
+      : {
+          url,
+          ok: false,
+          checked: true,
+          message: "无法连接（请确认本机 ASR 服务已启动）",
+          latencyMs: 0,
+        };
+    if (state.mode === "local") {
+      state.statusFlags.asrReady = state.localAsr.ok;
+      if (!state.localAsr.ok) state.statusFlags.asrActive = false;
+    }
+  };
+
+  const backend: Backend = {
+    preview: true,
+
+    async getState() {
+      previewHealth();
+      return snapshot();
+    },
+
+    async getPresets() {
+      return PRESETS.map((p) => ({ ...p, stages: p.stages.map((s) => ({ ...s })) }));
+    },
+
+    async selectFile() {
+      if (active()) throw new Error("请先停止播放再更换音频文件");
+      const mono = state.source.selected && !state.source.mono;
+      const durationMs = mono ? 96_000 : 222_000;
+      const blocks = Math.floor(durationMs / 5);
+      state.source = {
+        selected: true,
+        path: mono ? "D:/audio/mono-note.wav" : "D:/audio/demo-track.flac",
+        name: mono ? "mono-note.wav" : "demo-track.flac",
+        format: mono ? "wav" : "flac",
+        decoder: mono ? "go" : "ffmpeg",
+        sampleRate: mono ? 44100 : 48000,
+        channels: mono ? 1 : 2,
+        frames: Math.round((durationMs / 1000) * (mono ? 44100 : 48000)),
+        durationMs,
+        blocks,
+        mono,
+        monoWarning: mono
+          ? "当前为单声道源：人声提取需要立体声输入（人声提取已禁用）；歌词/字幕等其他功能可正常使用。"
+          : "",
+      };
+      state.notice = `已载入 ${state.source.name}（${mono ? "WAV / 纯 Go" : "FLAC / ffmpeg"}，${blocks} 块，${(
+        durationMs / 1000
+      ).toFixed(1)} 秒）`;
+      emit();
+      return { ...state.source };
+    },
+
+    async setMode(mode: RunMode) {
+      if (mode !== "board" && mode !== "local") throw new Error(`不支持的运行模式 "${mode}"`);
+      if (active()) throw new Error("请先停止播放再切换模式");
+      state.mode = mode;
+      state.target = mode === "local" ? "local" : state.board;
+      state.bindAddr = mode === "local" ? "" : "0.0.0.0:9101";
+      state.connected = false;
+      previewHealth();
+      state.notice =
+        mode === "local"
+          ? "已切换到本地模式：不连接开发板、不驱动板载 LED"
+          : "已切换到板卡模式（UDP）";
+      persistPreviewSettings();
+      emit();
+    },
+
+    async resetSettings() {
+      if (active()) throw new Error("请先停止播放再恢复默认设置");
+      state.mode = "board";
+      state.target = DEFAULT_BOARD;
+      state.bindAddr = "0.0.0.0:9101";
+      state.board = DEFAULT_BOARD;
+      state.localAsrUrl = PREVIEW_LOCAL_ASR;
+      state.localAsr = { url: PREVIEW_LOCAL_ASR, ok: false, checked: false, message: "", latencyMs: 0 };
+      state.asrLanguage = "auto";
+      state.config = defaultPreviewConfig();
+      state.connected = false;
+      previewHealth();
+      state.notice = "已恢复默认设置";
+      persistPreviewSettings();
+      emit();
+    },
+
+    async setLocalASRURL(raw: string) {
+      const u = raw.trim().replace(/\/+$/, "");
+      if (!u) throw new Error("ASR 服务地址不能为空（示例：http://127.0.0.1:8765）");
+      if (!/^https?:\/\/[^\s/]+$/i.test(u)) {
+        throw new Error(`ASR 服务地址无效："${raw}"（示例：http://127.0.0.1:8765）`);
+      }
+      state.localAsrUrl = u;
+      state.localAsr = { url: u, ok: false, checked: false, message: "", latencyMs: 0 };
+      previewHealth();
+      state.notice = "本机 ASR 服务地址已设置为 " + u;
+      emit();
+    },
+
+    async checkLocalASR() {
+      previewHealth();
+      emit();
+      if (!state.localAsr.ok) throw new Error("本机 ASR 服务不可用：" + state.localAsr.message);
+    },
+
+    async setBoardAddress(addr: string) {
+      const trimmed = addr.trim();
+      const match = /^([^\s:]+):(\d{1,5})$/.exec(trimmed);
+      if (!match) throw new Error("板卡地址格式应为 IP:端口（例如 192.168.7.2:9100）");
+      const port = Number(match[2]);
+      if (!Number.isFinite(port) || port < 1 || port > 65535) {
+        throw new Error(`端口号无效：${match[2]}（应为 1..65535）`);
+      }
+      if (active()) throw new Error("请先停止播放再修改板卡地址");
+      state.board = trimmed;
+      if (state.mode === "board") state.target = trimmed;
+      state.notice = "板卡地址已设置为 " + trimmed;
+      persistPreviewSettings();
+      emit();
+    },
+
+    async start() {
+      if (!state.source.selected) throw new Error("请先选择音频文件");
+      if (active()) throw new Error("正在播放中，请先停止");
+      if (state.config.denoise) {
+        state.config.denoise = false;
+      }
+      state.statusFlags.asrReady =
+        state.mode === "local" ? state.localAsr.checked && state.localAsr.ok : true;
+      state.target = state.mode === "local" ? "local" : state.board;
+      state.bindAddr = state.mode === "local" ? "" : "0.0.0.0:9101";
+      session = session + 1;
+      state.session = session;
+      state.status = {
+        ...state.status,
+        session,
+        uptimeMs: 0,
+        rxAudioPackets: 0,
+        rxLost: 0,
+        rxReordered: 0,
+        txAudioPackets: 0,
+        txDropped: 0,
+        clippedSamples: 0,
+        modelVersion: 0x00010000,
+      };
+      state.statusFlags.plReady = true;
+      state.statusFlags.streamActive = true;
+      state.statusFlags.noiseReady = false;
+      state.statusFlags.noiseLearning = false;
+      state.connected = true;
+      state.paused = false;
+      state.phase = "streaming";
+      state.haveStatus = true;
+      state.haveSpectrum = false;
+      state.spectrum = null;
+      state.haveASR = false;
+      state.asrHistory = [];
+      state.asr = { ...state.asr, text: "", language: "" };
+      state.inputBlocksTotal = state.source.blocks;
+      state.inputBlocksSent = 0;
+      state.txAudioPackets = 0;
+      state.txDataBlocks = 0;
+      state.txZeroBlocks = 0;
+      state.rxAudioPackets = 0;
+      state.rxBlocks = 0;
+      state.rxMissing = 0;
+      state.reordered = 0;
+      state.underruns = 0;
+      state.lastError = "";
+      state.playerStats = { written: 0, queued: 0, overruns: 0, underruns: 0, paused: false };
+      state.estimatedLatencyMs = 42;
+      state.jitterBuffered = 3;
+      state.jitterStarted = true;
+      asrEvery = 0;
+      state.notice =
+        state.mode === "local"
+          ? `已在本地模式开始播放，配置 #${state.configSeq + 1} 已生效`
+          : `已开始播放，配置 #${state.configSeq + 1} 等待板端 ACK`;
+      const seq = ++state.configSeq;
+      state.configSeq = seq;
+      state.configPending = true;
+      state.configPendingSeq = seq;
+      emit();
+      startTimer();
+      if (ackTimer !== null) window.clearTimeout(ackTimer);
+      if (state.mode === "local") {
+        finishAck(seq, 0, "ok", tick * 50);
+      } else {
+        ackTimer = window.setTimeout(() => {
+          ackTimer = null;
+          finishAck(seq, 0, "ok", tick * 50);
+        }, 70);
+      }
+    },
+
+    async pause() {
+      if (!active()) throw new Error("当前未在播放");
+      state.phase = "paused";
+      state.paused = true;
+      state.playerStats.paused = true;
+      state.levels = { L: 0, R: 0, M: 0, S: 0 };
+      state.notice = "已暂停";
+      emit();
+    },
+
+    async resume() {
+      if (!active()) throw new Error("当前未在播放");
+      state.phase = "streaming";
+      state.paused = false;
+      state.playerStats.paused = false;
+      state.notice = "继续播放";
+      emit();
+    },
+
+    async stop() {
+      stopTimer();
+      if (state.phase !== "idle") {
+        state.phase = "idle";
+        state.connected = false;
+        state.paused = false;
+        state.statusFlags.streamActive = false;
+        state.statusFlags.vocalActive = false;
+        state.statusFlags.denoiseActive = false;
+        state.statusFlags.asrActive = false;
+        state.statusFlags.noiseLearning = false;
+        state.levels = { L: 0, R: 0, M: 0, S: 0 };
+        state.configPending = false;
+        state.playerStats.queued = 0;
+        state.playerStats.paused = false;
+      }
+      state.notice = "已停止播放";
+      emit();
+    },
+
+    async setConfig(view: ConfigView) {
+      const next = cloneConfig(view);
+      if ((next.stages ?? []).length > 6) throw new Error("滤波器级数无效（最多 6 级）");
+      for (const s of next.stages ?? []) {
+        if (s.fcHz < 20 || s.fcHz > 20000) throw new Error("配置参数无效：截止频率应在 20..20000 Hz");
+        if (s.q < 0.1 || s.q > 20) throw new Error("配置参数无效：Q 应在 0.1..20");
+        if (s.gainDb < -24 || s.gainDb > 24) throw new Error("配置参数无效：增益应在 -24..24 dB");
+      }
+      if (!next.preset) next.preset = "custom";
+      if (next.asr && state.haveStatus && !state.statusFlags.asrReady) {
+        throw new Error("ASR 服务不可用：请确认板端已配置 --asr-url 且本机 ASR 服务已启动");
+      }
+      if (next.denoise && state.haveStatus && !state.statusFlags.noiseReady) {
+        throw new Error("尚未学习噪声谱：请先在“降噪”页面点击“学习噪声”");
+      }
+      state.config = next;
+      persistPreviewSettings();
+      if (next.asr && active() && state.statusFlags.asrReady && asrEvery < 43) {
+        asrEvery = 43; // first recognition window arrives on the next tick
+      }
+      if (active()) {
+        const seq = ++state.configSeq;
+        state.configSeq = seq;
+        state.configPending = true;
+        state.configPendingSeq = seq;
+        state.notice = `已发送配置 #${seq}，等待板端 ACK`;
+        emit();
+        if (ackTimer !== null) window.clearTimeout(ackTimer);
+        ackTimer = window.setTimeout(() => {
+          ackTimer = null;
+          finishAck(seq, 0, "ok", tick * 50);
+        }, 80);
+      } else {
+        state.notice = "配置已保存，开始播放时生效";
+        applyConfigToBoard(next);
+        emit();
+      }
+    },
+
+    async setNoiseLearn() {
+      if (state.phase !== "streaming" && state.phase !== "paused" && state.phase !== "finishing") {
+        throw new Error("请先开始播放再学习噪声");
+      }
+      if (state.statusFlags.noiseLearning) throw new Error("噪声学习已在进行中");
+      state.statusFlags.noiseLearning = true;
+      state.notice = `已发送噪声学习请求（配置 #${state.configSeq + 1}），等待板端 ACK`;
+      const seq = ++state.configSeq;
+      state.configSeq = seq;
+      state.configPending = true;
+      state.configPendingSeq = seq;
+      emit();
+      if (learnTimer !== null) window.clearTimeout(learnTimer);
+      learnTimer = window.setTimeout(() => {
+        learnTimer = null;
+        state.statusFlags.noiseLearning = false;
+        state.statusFlags.noiseReady = true;
+        state.configPending = false;
+        state.lastAck = {
+          refType: 3,
+          refSeq: seq,
+          status: 0,
+          ok: true,
+          timeout: false,
+          message: "ok",
+          atMs: tick * 50,
+        };
+        state.haveAck = true;
+        state.notice = "噪声谱学习完成，可以开启降噪";
+        emit();
+      }, 1000);
+    },
+
+    async setASRLanguage(lang: string) {
+      const norm = lang.trim().toLowerCase();
+      let value: ASRLanguage;
+      if (norm === "" || norm === "auto" || norm === "自动") value = "auto";
+      else if (["zh", "zh-cn", "cn", "中文", "chinese"].includes(norm)) value = "zh";
+      else if (["en", "en-us", "english", "英文", "英语"].includes(norm)) value = "en";
+      else throw new Error(`不支持的语言选项 "${lang}"（可选：auto、中文、English）`);
+      state.asrLanguage = value;
+      state.notice =
+        value === "zh"
+          ? "ASR 语言偏好已设置为中文（auto/zh/en；板端 --asr-language 决定实际请求语言）"
+          : value === "en"
+            ? "ASR 语言偏好已设置为 English（auto/zh/en；板端 --asr-language 决定实际请求语言）"
+            : "ASR 语言偏好已设置为自动检测（板端 --asr-language 决定实际请求语言）";
+      persistPreviewSettings();
+      emit();
+    },
+
+    onState(cb: (s: UIState) => void) {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+  };
+
+  return backend;
+}

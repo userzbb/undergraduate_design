@@ -1,0 +1,63 @@
+import { formatPhase } from "./format";
+import type { LocalASRHealth, UIState } from "./types";
+
+export function isStreamActive(state: UIState | null | undefined): boolean {
+  if (!state) return false;
+  return state.phase === "streaming" || state.phase === "paused" || state.phase === "finishing";
+}
+
+export interface ConnectionSummary {
+  dot: string;
+  label: string;
+}
+
+export function connectionSummary(state: UIState | null): ConnectionSummary {
+  if (!state) return { dot: "dot", label: "正在连接后端…" };
+  const streaming = state.phase === "streaming";
+  const active = isStreamActive(state);
+  if (state.mode === "local") {
+    if (streaming) {
+      return { dot: "dot dot-green dot-pulse", label: `本地模式 · ${formatPhase(state.phase)}` };
+    }
+    if (state.phase === "paused") {
+      return { dot: "dot dot-amber", label: `本地模式 · ${formatPhase(state.phase)}` };
+    }
+    if (state.phase === "finishing") {
+      return { dot: "dot dot-accent dot-pulse", label: `本地模式 · ${formatPhase(state.phase)}` };
+    }
+    return {
+      dot: state.phase === "finished" ? "dot dot-accent" : "dot dot-neutral",
+      label: `本地模式 · ${formatPhase(state.phase)}`,
+    };
+  }
+  if (state.phase === "disconnected") {
+    return { dot: "dot dot-red", label: `板卡模式 · ${formatPhase(state.phase)}` };
+  }
+  if (state.phase === "finished") {
+    return { dot: "dot dot-accent", label: `板卡模式 · ${formatPhase(state.phase)}` };
+  }
+  if (state.connected) {
+    return {
+      dot: `dot dot-green${streaming ? " dot-pulse" : ""}`,
+      label: `板卡模式 · ${formatPhase(state.phase)}`,
+    };
+  }
+  if (active) return { dot: "dot dot-amber dot-pulse", label: `板卡模式 · 等待板卡 · ${formatPhase(state.phase)}` };
+  return { dot: "dot dot-neutral", label: "板卡模式 · 未连接" };
+}
+
+export function localAsrTone(health: LocalASRHealth): "neutral" | "green" | "red" {
+  if (!health.checked) return "neutral";
+  return health.ok ? "green" : "red";
+}
+
+// Whether the ASR service that this mode depends on is ready. Local mode
+// calls the PC-local service directly; board mode depends on the board's
+// ASR readiness flag from STATUS. null means "unknown / not checked yet".
+export function asrReadyForMode(state: UIState): boolean | null {
+  if (state.mode === "local") {
+    if (!state.localAsr.checked) return null;
+    return state.localAsr.ok;
+  }
+  return state.haveStatus ? state.statusFlags.asrReady : null;
+}
