@@ -156,6 +156,7 @@ static ap_uint<64> div_u_bits(ap_uint<64> num, ap_uint<64> den) {
     ap_uint<64> r = 0;
     ap_uint<64> ns = num << (64 - N);
     for (int i = 0; i < N; i++) {
+#pragma HLS PIPELINE off
         r = (r << 1) | (ns >> 63);
         ns = ns << 1;
         if (r >= den) {
@@ -189,6 +190,7 @@ static ap_uint<24> isqrt48(ap_uint<48> x) {
     ap_uint<64> res = 0;
     ap_uint<48> xs = x;
     for (int i = 0; i < 24; i++) {
+#pragma HLS PIPELINE off
         rem = (rem << 2) | (ap_uint<64>)((xs >> 46) & 3);
         xs = xs << 2;
         ap_uint<64> trial = (res << 2) | 1;
@@ -289,49 +291,58 @@ static void fft_fixed(ap_int<24> re[N], ap_int<24> im[N], bool inverse) {
         }
     }
     const int stride = 512 / (N / 2); // 512 -> 2, 1024 -> 1
-    int stage = 0;
-    for (int size = 2; size <= N; size = size << 1) {
-        stage++;
+    // Each stage has exactly N/2 butterflies; the flattened loop keeps a
+    // constant trip count so HLS can schedule it with a known latency.
+    const int NB = N / 2;
+    int size = 2;
+    for (int stage = 1; stage <= BITS; stage++) {
         int half = size >> 1;
         int step = N / size;
         bool shift = (!inverse) || (stage >= 3 && ((stage & 1) == 1));
-        for (int start = 0; start < N; start += size) {
-            for (int j = 0; j < half; j++) {
-                int idx = j * step * stride;
-                ap_int<18> wr = (ap_int<18>)HWDSP_TWRE[idx];
-                ap_int<18> wi = (ap_int<18>)HWDSP_TWIM[idx];
-                if (!inverse) {
-                    wi = -wi;
-                }
-                int a = start + j;
-                int b = a + half;
-                ap_int<24> ar = re[a];
-                ap_int<24> ai = im[a];
-                ap_int<24> br = re[b];
-                ap_int<24> bi = im[b];
+        int start = 0;
+        int j = 0;
+        for (int bf = 0; bf < NB; bf++) {
+            int idx = j * step * stride;
+            ap_int<18> wr = (ap_int<18>)HWDSP_TWRE[idx];
+            ap_int<18> wi = (ap_int<18>)HWDSP_TWIM[idx];
+            if (!inverse) {
+                wi = -wi;
+            }
+            int a = start + j;
+            int b = a + half;
+            ap_int<24> ar = re[a];
+            ap_int<24> ai = im[a];
+            ap_int<24> br = re[b];
+            ap_int<24> bi = im[b];
 
-                ap_int<64> tr = br * wr - bi * wi;
-                ap_int<64> ti = br * wi + bi * wr;
-                ap_int<24> trs = sat24(rshift_round_s(tr, 16));
-                ap_int<24> tis = sat24(rshift_round_s(ti, 16));
+            ap_int<64> tr = br * wr - bi * wi;
+            ap_int<64> ti = br * wi + bi * wr;
+            ap_int<24> trs = sat24(rshift_round_s(tr, 16));
+            ap_int<24> tis = sat24(rshift_round_s(ti, 16));
 
-                ap_int<64> ar64 = (ap_int<64>)ar;
-                ap_int<64> ai64 = (ap_int<64>)ai;
-                ap_int<64> tr64 = (ap_int<64>)trs;
-                ap_int<64> ti64 = (ap_int<64>)tis;
-                if (shift) {
-                    re[a] = sat24(rshift_round_s(ar64 + tr64, 1));
-                    im[a] = sat24(rshift_round_s(ai64 + ti64, 1));
-                    re[b] = sat24(rshift_round_s(ar64 - tr64, 1));
-                    im[b] = sat24(rshift_round_s(ai64 - ti64, 1));
-                } else {
-                    re[a] = sat24(ar64 + tr64);
-                    im[a] = sat24(ai64 + ti64);
-                    re[b] = sat24(ar64 - tr64);
-                    im[b] = sat24(ai64 - ti64);
-                }
+            ap_int<64> ar64 = (ap_int<64>)ar;
+            ap_int<64> ai64 = (ap_int<64>)ai;
+            ap_int<64> tr64 = (ap_int<64>)trs;
+            ap_int<64> ti64 = (ap_int<64>)tis;
+            if (shift) {
+                re[a] = sat24(rshift_round_s(ar64 + tr64, 1));
+                im[a] = sat24(rshift_round_s(ai64 + ti64, 1));
+                re[b] = sat24(rshift_round_s(ar64 - tr64, 1));
+                im[b] = sat24(rshift_round_s(ai64 - ti64, 1));
+            } else {
+                re[a] = sat24(ar64 + tr64);
+                im[a] = sat24(ai64 + ti64);
+                re[b] = sat24(ar64 - tr64);
+                im[b] = sat24(ai64 - ti64);
+            }
+            if (j == half - 1) {
+                j = 0;
+                start = start + size;
+            } else {
+                j = j + 1;
             }
         }
+        size = size << 1;
     }
 }
 
@@ -568,7 +579,8 @@ static void spectrum_compute() {
         }
         g_specBins[k] = (ap_uint<16>)mag;
     }
-    g_specSeq = g_specSeq + 1;
+    // g_specSeq increments in the top function after the last m_spec beat is
+    // accepted, so the sequence number marks a fully emitted snapshot.
 }
 
 // ---------------------------------------------------------------------------
@@ -838,6 +850,7 @@ void audio_dsp_core(
             o.last = (k == (SPEC_BINS - 1)) ? 1 : 0;
             m_spec.write(o);
         }
+        g_specSeq = g_specSeq + 1;
     }
 
     // ---- 9. Advance OLA window by one hop ----

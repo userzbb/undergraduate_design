@@ -222,6 +222,17 @@ void callCore(hls::stream<hwdsp_axis32_t> &in,
                    st.spectrumSeq, st.errorSticky);
 }
 
+std::vector<uint32_t> makeLcgFrames(uint32_t seed, int amp, int n) {
+    std::vector<uint32_t> out(n);
+    uint32_t state = seed;
+    for (int i = 0; i < n; i++) {
+        uint16_t l = (uint16_t)lcgNext(state, amp);
+        uint16_t r = (uint16_t)lcgNext(state, amp);
+        out[i] = (uint32_t)l | ((uint32_t)r << 16);
+    }
+    return out;
+}
+
 struct RunResult {
     bool pass = false;
     int outFrames = 0;
@@ -385,16 +396,24 @@ int main() {
                     (int)r.noiseLearning, (int)r.errorSticky);
     }
 
-    // Protocol/mini checks on the core control path (no golden vector needed).
+    // ------------------------------------------------------------------
+    // Control-path tests: reset/enable, CTRL[5] edges, soft reset
+    // idempotence + clean re-priming, spectrum snapshot sequencing.
+    // ------------------------------------------------------------------
     {
         hls::stream<hwdsp_axis32_t> in, out;
         hls::stream<hwdsp_axis16_t> spec;
         CoreCfg cfg;
         CoreStatus st;
-        // Reset -> all status zero.
+        // Reset -> all status zero; repeated control-only calls are side-effect free.
         callCore(in, out, spec, cfg, true, false, st);
         bool ok = !(bool)st.noiseReady && !(bool)st.noiseLearning &&
-                  (unsigned)st.learnProgress == 0 && (uint32_t)st.spectrumSeq == 0;
+                  (unsigned)st.learnProgress == 0 && (uint32_t)st.spectrumSeq == 0 &&
+                  !(bool)st.errorSticky;
+        callCore(in, out, spec, cfg, false, false, st);
+        callCore(in, out, spec, cfg, false, false, st);
+        ok = ok && !(bool)st.noiseReady && !(bool)st.noiseLearning &&
+             (unsigned)st.learnProgress == 0 && (uint32_t)st.spectrumSeq == 0;
         // Enable=0 + hop_valid=1 must not consume or emit.
         cfg.ctrl = 0;
         for (int i = 0; i < 128; i++) {
@@ -408,6 +427,181 @@ int main() {
         ok = ok && ((int)in.size() == 128);
         while (!in.empty()) (void)in.read();
         std::printf("%s control_reset_enable0\n", ok ? "PASS" : "FAIL");
+        total++;
+        if (!ok) failed++;
+    }
+
+    {
+        // CTRL[5] rising-edge semantics: 1->1 rewrite has no effect, 1->0
+        // abort freezes progress and clears profile/ready, restart clears.
+        hls::stream<hwdsp_axis32_t> in, out;
+        hls::stream<hwdsp_axis16_t> spec;
+        CoreCfg cfg;
+        CoreStatus st;
+        Coefs idc;
+        idc.b0 = 1 << 23;
+        for (int s = 0; s < 6; s++) cfg.coef[s] = packStage(idc);
+        cfg.ctrl = (ap_uint<5>)((1 << 0) | (1 << 2)); // enable + denoise
+        cfg.learn = 1;
+        cfg.strength = 16384;
+        auto pushHop = [&](const std::vector<uint32_t> &w, int pos) {
+            for (int i = 0; i < 128; i++) {
+                hwdsp_axis32_t b;
+                b.data = (ap_uint<32>)w[pos + i];
+                b.keep = 0xF; b.strb = 0xF; b.last = (i == 127);
+                in.write(b);
+            }
+        };
+        auto drain = [&]() { while (!out.empty()) (void)out.read(); while (!spec.empty()) (void)spec.read(); };
+        std::vector<uint32_t> w = makeLcgFrames(2027, 6000, 128 * 16);
+        callCore(in, out, spec, cfg, true, false, st);
+        callCore(in, out, spec, cfg, false, false, st); // 0->1 start
+        bool ok = (bool)st.noiseLearning && (unsigned)st.learnProgress == 0 && !(bool)st.noiseReady;
+        for (int h = 0; h < 5; h++) { pushHop(w, h * 128); callCore(in, out, spec, cfg, false, true, st); drain(); }
+        ok = ok && (bool)st.noiseLearning && (unsigned)st.learnProgress == 5;
+        // 1->1 rewrite: no restart, progress untouched; repeated status reads idle.
+        callCore(in, out, spec, cfg, false, false, st);
+        callCore(in, out, spec, cfg, false, false, st);
+        ok = ok && (bool)st.noiseLearning && (unsigned)st.learnProgress == 5;
+        for (int h = 5; h < 7; h++) { pushHop(w, h * 128); callCore(in, out, spec, cfg, false, true, st); drain(); }
+        ok = ok && (bool)st.noiseLearning && (unsigned)st.learnProgress == 7;
+        // 1->0 abort: progress frozen at 7, profile cleared, ready=0.
+        cfg.learn = 0;
+        callCore(in, out, spec, cfg, false, false, st);
+        ok = ok && !(bool)st.noiseLearning && (unsigned)st.learnProgress == 7 && !(bool)st.noiseReady;
+        // 0->0 idempotent.
+        callCore(in, out, spec, cfg, false, false, st);
+        ok = ok && !(bool)st.noiseLearning && (unsigned)st.learnProgress == 7 && !(bool)st.noiseReady;
+        pushHop(w, 7 * 128); callCore(in, out, spec, cfg, false, true, st); drain();
+        ok = ok && (unsigned)st.learnProgress == 7 && !(bool)st.noiseReady;
+        // Restart: 0->1 clears progress/accumulators and starts learning.
+        cfg.learn = 1;
+        callCore(in, out, spec, cfg, false, false, st);
+        ok = ok && (bool)st.noiseLearning && (unsigned)st.learnProgress == 0 && !(bool)st.noiseReady;
+        pushHop(w, 8 * 128); callCore(in, out, spec, cfg, false, true, st); drain();
+        ok = ok && (unsigned)st.learnProgress == 1;
+        cfg.learn = 0;
+        callCore(in, out, spec, cfg, false, false, st);
+        ok = ok && !(bool)st.noiseLearning && (unsigned)st.learnProgress == 1;
+        std::printf("%s control_learn_edge_abort\n", ok ? "PASS" : "FAIL");
+        total++;
+        if (!ok) failed++;
+    }
+
+    {
+        // Soft reset: idempotent, clears streaming state, preserves config
+        // (config lives in wrapper; passed again), re-priming bit-exact.
+        hls::stream<hwdsp_axis32_t> in, out;
+        hls::stream<hwdsp_axis16_t> spec;
+        CoreCfg cfg;
+        CoreStatus st;
+        Coefs idc;
+        idc.b0 = 1 << 23;
+        for (int s = 0; s < 6; s++) cfg.coef[s] = packStage(idc);
+        cfg.ctrl = (ap_uint<5>)(1 << 0); // enable only
+        std::vector<uint32_t> w = makeLcgFrames(5, 20000, 128 * 16);
+        auto pushHop = [&](int hop) {
+            for (int i = 0; i < 128; i++) {
+                hwdsp_axis32_t b;
+                b.data = (ap_uint<32>)w[hop * 128 + i];
+                b.keep = 0xF; b.strb = 0xF; b.last = (i == 127);
+                in.write(b);
+            }
+        };
+        auto run4 = [&](std::vector<uint32_t> &capt) {
+            capt.clear();
+            for (int h = 0; h < 4; h++) {
+                pushHop(h);
+                callCore(in, out, spec, cfg, false, true, st);
+                while (!out.empty()) capt.push_back((uint32_t)out.read().data);
+                while (!spec.empty()) (void)spec.read();
+            }
+        };
+        std::vector<uint32_t> base, again;
+        callCore(in, out, spec, cfg, true, false, st);
+        run4(base);
+        bool ok = (base.size() == 128);
+        // Dirty state: continue streaming, then enable biquad (identity, still
+        // updates states) for a few hops.
+        for (int h = 4; h < 7; h++) { pushHop(h); callCore(in, out, spec, cfg, false, true, st); while (!out.empty()) (void)out.read(); }
+        cfg.ctrl = (ap_uint<5>)((1 << 0) | (1 << 4));
+        for (int h = 7; h < 10; h++) { pushHop(h); callCore(in, out, spec, cfg, false, true, st); while (!out.empty()) (void)out.read(); while (!spec.empty()) (void)spec.read(); }
+        cfg.ctrl = (ap_uint<5>)(1 << 0);
+        // Two consecutive soft resets == one; all status/stream state cleared.
+        callCore(in, out, spec, cfg, true, false, st);
+        ok = ok && !(bool)st.noiseReady && !(bool)st.noiseLearning &&
+             (unsigned)st.learnProgress == 0 && (uint32_t)st.spectrumSeq == 0 &&
+             !(bool)st.errorSticky && out.empty() && spec.empty();
+        callCore(in, out, spec, cfg, true, false, st);
+        ok = ok && !(bool)st.noiseReady && !(bool)st.noiseLearning &&
+             (unsigned)st.learnProgress == 0 && (uint32_t)st.spectrumSeq == 0 &&
+             !(bool)st.errorSticky;
+        run4(again);
+        ok = ok && (again.size() == base.size());
+        for (size_t i = 0; ok && i < base.size(); i++) {
+            if (again[i] != base[i]) ok = false;
+        }
+        std::printf("%s control_soft_reset_idempotent\n", ok ? "PASS" : "FAIL");
+        total++;
+        if (!ok) failed++;
+    }
+
+    {
+        // Spectrum snapshot sequencing: one m_spec frame of 512 beats with
+        // tlast on beat 511 per completed snapshot; seq increments only after
+        // the snapshot completes; disabled spectrum emits nothing.
+        hls::stream<hwdsp_axis32_t> in, out;
+        hls::stream<hwdsp_axis16_t> spec;
+        CoreCfg cfg;
+        CoreStatus st;
+        Coefs idc;
+        idc.b0 = 1 << 23;
+        for (int s = 0; s < 6; s++) cfg.coef[s] = packStage(idc);
+        cfg.ctrl = (ap_uint<5>)((1 << 0) | (1 << 3)); // enable + spectrum
+        auto pushZeros = [&]() {
+            for (int i = 0; i < 128; i++) {
+                hwdsp_axis32_t b;
+                b.data = 0;
+                b.keep = 0xF; b.strb = 0xF; b.last = (i == 127);
+                in.write(b);
+            }
+        };
+        auto drainOut = [&]() { while (!out.empty()) (void)out.read(); };
+        callCore(in, out, spec, cfg, true, false, st);
+        bool ok = true;
+        int specBeats = 0;
+        int lastIdx = -1;
+        int snaps = 0;
+        for (int h = 0; h < 22; h++) {
+            pushZeros();
+            callCore(in, out, spec, cfg, false, true, st);
+            drainOut();
+            int beatsThisHop = 0;
+            while (!spec.empty()) {
+                hwdsp_axis16_t b = spec.read();
+                beatsThisHop++;
+                specBeats++;
+                if ((bool)b.last) { lastIdx = beatsThisHop - 1; snaps++; }
+            }
+            if (h < 21) ok = ok && (beatsThisHop == 0) && ((uint32_t)st.spectrumSeq == 0);
+            else ok = ok && (beatsThisHop == 512) && ((uint32_t)st.spectrumSeq == 1);
+        }
+        ok = ok && (snaps == 1) && (specBeats == 512) && (lastIdx == 511);
+        // Soft reset clears SPECTRUM_SEQ.
+        callCore(in, out, spec, cfg, true, false, st);
+        ok = ok && ((uint32_t)st.spectrumSeq == 0);
+        // Spectrum disabled: the 2400-frame tick still advances but no
+        // snapshot is emitted and SPECTRUM_SEQ stays 0.
+        cfg.ctrl = (ap_uint<5>)(1 << 0);
+        callCore(in, out, spec, cfg, true, false, st);
+        for (int h = 0; h < 22; h++) {
+            pushZeros();
+            callCore(in, out, spec, cfg, false, true, st);
+            drainOut();
+            ok = ok && spec.empty();
+        }
+        ok = ok && ((uint32_t)st.spectrumSeq == 0);
+        std::printf("%s control_spectrum_snapshot\n", ok ? "PASS" : "FAIL");
         total++;
         if (!ok) failed++;
     }
