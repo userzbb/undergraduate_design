@@ -169,7 +169,8 @@ Outputs under `build/vivado/` (gitignored):
 
 - `audio_routed.xsa` — fixed XSA with bitstream
 - `audio.xsa` — fixed XSA without bitstream (SDT handoff)
-- `audio_timing.rpt`, `audio_utilization.rpt` — post-implementation reports
+- `audio_timing.rpt`, `audio_utilization.rpt`, `audio_methodology.rpt` —
+  post-implementation timing/check_timing, utilization and methodology reports
 
 Gates enforced by the script: Vivado 2026.2, `validate_bd_design` clean,
 synthesis/implementation/bitstream complete, WNS ≥ 0 and 0 unconstrained
@@ -183,7 +184,8 @@ implementation failure, timing-gate failure, or missing outputs.
 ## Simulation
 
 ```powershell
-pwsh -NoProfile -File scripts/sim-pl.ps1     # audio_ctrl XSim gate (TEST_PASS)
+pwsh -NoProfile -File scripts/sim-pl.ps1           # audio_ctrl XSim gate (TEST_PASS)
+pwsh -NoProfile -File scripts/sim-hw-dsp-wrap.ps1  # wrapper protocol XSim gate (TEST_PASS)
 pwsh -NoProfile -File hardware/rtl/hw_dsp/build_hls.ps1 -Flow csim  # HLS core CSim
 ```
 
@@ -202,3 +204,25 @@ write `0xFFFFFFFF` → read `0xF`, `led_n = 4'b0000`; write `0` → `led_n =
 4'b1111`; read-only register writes ignored; unmapped reads return 0 and
 unmapped writes are ignored with OKAY; AW-before-W and W-before-AW ordering;
 asynchronous reset clears LEDS.
+
+## Final gate evidence (Vivado 2026.2, core G1 `5c44617` + wrapper `eafe547`)
+
+- `validate_bd_design`: no CRITICAL WARNING / error; address map overlaps: none.
+- XSim: `scripts/sim-hw-dsp-wrap.ps1` and `scripts/sim-pl.ps1` both `TEST_PASS`.
+- `synth_design Complete!`, `write_bitstream Complete!`.
+- Timing (`build/vivado/audio_timing.rpt`): WNS **+0.050 ns** (TNS 0, 0
+  failing setup endpoints), WHS **+0.036 ns** (THS 0), WPWS +3.870 ns; all
+  user timing constraints met; `unconstrained_internal_endpoints = 0`
+  (`no_output_delay = 4` on static `led_n[3:0]`, expected).
+- Methodology (`build/vivado/audio_methodology.rpt`): no TIMING Critical
+  Warning/Error; only `TIMING-18` Warning ×4 for the static LED outputs
+  missing output delay.
+- Utilization (`build/vivado/audio_utilization.rpt`): Slice LUTs 14,457 /
+  53,200 = 27.17%; Slice Registers 16,097 / 106,400 = 15.13%; Block RAM
+  Tiles 35.5 / 140 = 25.36% (22 RAMB36 + 27 RAMB18); DSPs 95 / 220 = 43.18%.
+- `build/vivado/audio_routed.xsa` (including `audio_routed.bit`) sha256
+  `570db51e589d1665de4d7bd9a73cc3c104c7bf1e4fa742cc9ffb56533d9648f9`;
+  `build/vivado/audio.xsa` (no bitstream) sha256
+  `85ca70e3354a63143c88e19877bab9c70705ee7b95f6cd1815667a929452ff24`.
+- Full details and the stage 2 → 3 XSA/SDT/machine handoff:
+  `docs/hw-dsp-bd.md`.

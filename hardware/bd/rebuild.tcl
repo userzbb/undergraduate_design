@@ -159,8 +159,10 @@ open_run impl_1
 # Reports
 set timing_rpt [file join $output audio_timing.rpt]
 set util_rpt [file join $output audio_utilization.rpt]
+set methodology_rpt [file join $output audio_methodology.rpt]
 report_timing_summary -delay_type min_max -report_unconstrained -max_paths 10 -file $timing_rpt
 report_utilization -file $util_rpt
+report_methodology -file $methodology_rpt
 
 # Timing gate: WNS >= 0 (setup); WHS is reported for visibility
 set setup_paths [get_timing_paths -delay_type max -max_paths 1]
@@ -207,7 +209,7 @@ write_hw_platform -fixed -force $xsa_plain
 puts "AUDIO_XSA: $xsa_plain"
 
 # Sanity: required artifacts exist
-foreach f [list $xsa_routed $xsa_plain $timing_rpt $util_rpt] {
+foreach f [list $xsa_routed $xsa_plain $timing_rpt $util_rpt $methodology_rpt] {
     if {![file exists $f]} {
         error "Expected output missing: $f"
     }
