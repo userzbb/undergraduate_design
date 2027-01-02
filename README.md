@@ -95,6 +95,31 @@ make download-hardware # build/hardware/audio-hardware-<n>/、build/hardware/aud
 make download-image    # build/image/：*.wic.xz、BOOT.BIN、SHA256SUMS（自动 sha256sum -c 校验）
 ```
 
+### 发布 Release
+
+现有 `release-client.yml` / `build-hardware.yml` / `build-image.yml` 在云端构建并把资产上传到同一个 GitHub Release；`make release` 把它们按顺序串起来，一条命令发布全部产物：
+
+```bash
+make release TAG=v0.1.0
+# 1/3 release-client.yml  -> audio-link-windows-amd64.exe、安装包、SHA256SUMS.txt
+# 2/3 build-hardware.yml  -> audio_routed.xsa、audio.xsa、时序/资源报告、audio-sdt.zip（等它成功后记下 run id）
+# 3/3 build-image.yml     -> 用上一步的 hardware_run_id 构建并上传 *.wic.xz、BOOT.BIN、SHA256SUMS
+# 结束打印 GitHub Release URL；任何一步失败立即停止
+```
+
+前提：两个自托管 runner 都在线（`zcap-vivado-win11` 需按 `docs/build-env.md` §2.5 手动启动，`zcap-edf-vm` 常驻）。可以只发一部分：
+
+```bash
+make release-client   TAG=v0.1.0   # 仅客户端（hosted，约 2–3 分钟）
+make release-hardware TAG=v0.1.0   # 仅重打 PL 并上传硬件资产
+make release-image    TAG=v0.1.0   # 仅镜像，SDT 用最新成功 build-hardware run（或 HARDWARE_RUN=<id>）
+make release TAG=v0.1.0 HARDWARE_RUN=<id>    # 复用已有硬件 run，跳过 build-hardware（不重传硬件资产，镜像用其 SDT）
+```
+
+Release 页面文字：`release-client.yml` 首次创建 Release 时用 `gh release create --generate-notes`（本仓库直接提交到 main，自动生成通常只有 `Full Changelog` 链接；hardware/image 若先创建则写入 run 占位文案）。用 AI 写好 notes 后：把新版本一节写进仓库根目录的 `CHANGELOG.md`（Keep a Changelog 风格，`## [v0.1.0] - 日期`），然后 `make release-notes TAG=v0.1.0` 自动抽取该节作为 Release 正文（`gh release edit --notes-file`）；也可用 `NOTES=<md 文件>` 直接指定文件。抽出的副本在 gitignored 的 `build/` 下。
+
+`git tag v0.1.0 && git push origin v0.1.0` 只自动触发 `release-client.yml`；硬件/镜像仍需手动 dispatch。
+
 ### 手动构建与测试（不用 Make）
 
 ```powershell
@@ -126,6 +151,7 @@ cd ../asr && uv run --frozen pytest -q   # 84 个 ASR 测试
 - `specs/001-audio-studio/quickstart.md`
 - `docs/build-env.md`（Win11 / Ubuntu EDF 两端的工具链、环境配置、Runner 启动与仓库变量）
 - `docs/ci.md`（CI、Runner、产物下载命令）
+- `docs/release.md`（发布流程：`make release`、各 workflow 产物清单、发布后校验与 release notes 要求）
 - `docs/board-setup.md`（板卡接线、PHY、LED、镜像）
 - `docs/pl.md`（PL 寄存器、引脚、重建/仿真）
 - `specs/001-audio-studio/`（Spec Kit 规格/计划/任务/契约）

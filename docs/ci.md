@@ -244,6 +244,24 @@ Then follow `docs/board-setup.md` for SD card flashing and first boot.
 
 ## 6. Release notes
 
+End-to-end release guide: `docs/release.md`.
+
+Make shortcuts (set `TAG=vX.Y.Z`; `release` runs all three in order — client,
+then hardware with `release_tag`, then image with the new hardware run id —
+waiting for each and aborting on failure, so one GitHub Release ends up with
+every asset):
+
+```bash
+make release TAG=v0.1.0           # full: client -> hardware -> image, all in one release
+make release-client TAG=v0.1.0    # workflow_dispatch release-client.yml -f tag=$TAG
+make release-hardware TAG=v0.1.0  # workflow_dispatch build-hardware.yml -f release_tag=$TAG
+make release-image TAG=v0.1.0     # workflow_dispatch build-image.yml -f release_tag=$TAG -f hardware_run_id=... (HARDWARE_RUN overrides)
+make release TAG=v0.1.0 HARDWARE_RUN=<id>  # reuse an existing hardware run, skip build-hardware
+```
+
+`git push origin v0.1.0` triggers only `release-client.yml`; hardware/image
+releases are workflow_dispatch with `release_tag`.
+
 - **build-hardware** with `release_tag`: creates/updates the release and
   uploads `audio_routed.xsa`, `audio.xsa`, `audio_timing.rpt`,
   `audio_utilization.rpt`, and `audio-sdt.zip` (zipped SDT directory) using
