@@ -9,7 +9,8 @@ and tool paths come from repository variables or `PATH`.
 
 | Workflow | Trigger | Runner | Tooling | Artifacts | When to run |
 |---|---|---|---|---|---|
-| `.github/workflows/ci.yml` | `push`, `pull_request` | `ubuntu-latest` + `windows-latest` (GitHub-hosted) | Go, Node/npm, Wails CLI | `audio-link-windows` (`build/bin/audio-link.exe`) | Every push/PR; always safe |
+| `.github/workflows/ci.yml` | `push`, `pull_request` | `ubuntu-latest` + `windows-latest` (GitHub-hosted) | Go, Node/npm, Wails CLI, NSIS | `audio-link-windows` (`audio-link.exe`, `audio-link-amd64-installer.exe`) | Every push/PR; always safe |
+| `.github/workflows/release-client.yml` | tag `v*` or `workflow_dispatch` | `windows-latest` (GitHub-hosted) | Go, Node/npm, Wails CLI, NSIS | GitHub Release assets (`audio-link-windows-amd64.exe`, `audio-link-windows-amd64-installer.exe`, `SHA256SUMS.txt`) | Publish a Windows client release |
 | `.github/workflows/build-hardware.yml` | `workflow_dispatch` | Self-hosted Windows x64 | Vivado 2026.2, XSim, `sdtgen`, PowerShell 7, Go, Python | `audio-hardware-<run_number>` (`audio_routed.xsa`, `audio.xsa`, `audio_timing.rpt`, `audio_utilization.rpt`), `audio-sdt` (SDT directory) | Only RTL (`audio_ctrl`) / BD / XDC / 4-LED / DTS / PHY / bitstream changes |
 | `.github/workflows/build-image.yml` | `workflow_dispatch` | Self-hosted Ubuntu x64 | Go, AMD EDF 2026.2 (BitBake), `gh` | `audio-edf-<run_number>` (`.wic.xz`, `BOOT.BIN`, `SHA256SUMS`) | Software, `audio-noded` ASR client/config, layer, systemd, network, or DTS/machine changes |
 
@@ -31,12 +32,14 @@ installed in the board image and is not built by these workflows.
 
 ### `ci.yml` details
 
-- Linux job: `go vet ./...`, `go test ./...`, and `npm ci && npm run build` in
-  `frontend/` when `frontend/package.json` exists.
+- Linux job: `go vet ./...`, `go test ./...`, `npm ci && npm run build` in
+  `frontend/`, and `uv run --project asr --frozen pytest -q` (mock ASR tests).
 - Windows job: installs the Wails CLI (`go install
   github.com/wailsapp/wails/v2/cmd/wails@latest`), runs `npm ci` in
-  `frontend/`, runs `wails build -platform windows/amd64`, and uploads
-  `build/bin/audio-link.exe` as artifact `audio-link-windows`.
+  `frontend/`, ensures NSIS (`makensis`) is available, runs
+  `wails build -platform windows/amd64 -nsis`, and uploads
+  `audio-link.exe` + `audio-link-amd64-installer.exe` as artifact
+  `audio-link-windows` (or `audio-link-windows-release` in the release workflow).
 - No Vivado, no BitBake, no hardcoded paths.
 
 ## 2. Required self-hosted runners
@@ -137,25 +140,56 @@ The workflow steps are:
   rename the boot binary to uppercase `BOOT.BIN`; generate `SHA256SUMS`.
 - Upload artifact `audio-edf-<run_number>`.
 
-## 5. Downloading artifacts with `gh`
+## 5. Downloading artifacts with `gh` (no hardcoded run IDs)
+
+Always resolve the newest successful run from `gh run list`; never copy a run
+ID or run number into scripts or docs. Artifacts from `gh run download` land in
+subdirectories named after the artifact.
+
+PowerShell (Windows):
+
+```powershell
+# Windows client exe + NSIS installer (hosted ci.yml)
+$run = (gh run list --workflow ci.yml --branch userzbb/audio-link --status success --limit 1 --json databaseId | ConvertFrom-Json).databaseId
+gh run download $run -n audio-link-windows -D build/client
+
+# Hardware XSA + reports + SDT (self-hosted build-hardware.yml, newest success)
+$hw = (gh run list --workflow build-hardware.yml --status success --limit 1 --json databaseId | ConvertFrom-Json).databaseId
+gh run download $hw -D build/hardware
+
+# Board image .wic.xz + BOOT.BIN + SHA256SUMS (self-hosted build-image.yml)
+$img = (gh run list --workflow build-image.yml --status success --limit 1 --json databaseId | ConvertFrom-Json).databaseId
+gh run download $img -D build/image
+
+# Any published release (client exe/installer or board image/hardware)
+$tag = (gh release list --limit 1 --json tagName | ConvertFrom-Json).tagName
+gh release download $tag -D build/release
+```
+
+bash / Linux:
 
 ```bash
-# List runs and copy a run ID
-gh run list --workflow build-hardware.yml --limit 5
-gh run list --workflow build-image.yml --limit 5
+run=$(gh run list --workflow ci.yml --branch userzbb/audio-link --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run download "$run" -n audio-link-windows -D build/client
 
-# Hardware XSA + reports (artifact name uses the hardware run's run_number)
-gh run download <hardware-run-id> -n audio-hardware-<run_number> -D out/hardware
+hw=$(gh run list --workflow build-hardware.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run download "$hw" -D build/hardware
 
-# SDT consumed by the image build
-gh run download <hardware-run-id> -n audio-sdt -D out/sdt
+img=$(gh run list --workflow build-image.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run download "$img" -D build/image
 
-# Board image bundle (.wic.xz, BOOT.BIN, SHA256SUMS)
-gh run download <image-run-id> -n audio-edf-<run_number> -D out/image
-
-# Windows client built by hosted CI
-gh run download <ci-run-id> -n audio-link-windows -D out/windows
+tag=$(gh release list --limit 1 --json tagName --jq '.[0].tagName')
+gh release download "$tag" -D build/release
 ```
+
+- `ci.yml` downloads `build/client/audio-link-windows/` containing
+  `audio-link.exe` and `audio-link-amd64-installer.exe`.
+- `build-hardware.yml` downloads `build/hardware/audio-hardware-<run_number>/`
+  and `build/hardware/audio-sdt/`.
+- `build-image.yml` downloads `build/image/audio-edf-<run_number>/` containing
+  `.wic.xz`, `BOOT.BIN`, and `SHA256SUMS`.
+- Workflow artifacts expire under GitHub's retention policy; published
+  Releases are permanent and are the recommended source for flashing.
 
 Verify image hashes before flashing:
 
@@ -175,9 +209,11 @@ Then follow `docs/board-setup.md` for SD card flashing and first boot.
 - **build-image** with `release_tag`: creates/updates the release and uploads
   the `.wic.xz`, `BOOT.BIN`, and `SHA256SUMS` from `build/image/` using
   `--clobber`.
-- Hosted CI uploads `audio-link.exe` as a workflow artifact only; attach it to
-  a release explicitly if needed:
-  `gh release upload <tag> out/windows/audio-link.exe --clobber`.
+- Hosted `ci.yml` uploads `audio-link.exe` + `audio-link-amd64-installer.exe`
+  as a workflow artifact. `release-client.yml` (tag `v*` or manual
+  `workflow_dispatch` with `tag`) publishes both plus `SHA256SUMS.txt` to the
+  GitHub Release; it creates the release when it does not exist and uploads
+  with `--clobber`.
 - Release notes should list the artifact hashes from `SHA256SUMS`, the commit
   SHA, and the known limitations (ASR runs on the PC local service and needs
   TCP 8765 from the board; vocal extraction is stereo center masking; denoise
