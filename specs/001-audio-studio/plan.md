@@ -49,7 +49,7 @@ specs/001-audio-studio/ 当前 Spec Kit 产物（本目录）
 ## Contracts
 
 - `contracts/udp-protocol.md`：ZAS1 包头 32 B、AUDIO/CONFIG/ACK/STATUS/SPECTRUM/ASR_RESULT(1024 B)/CONTROL/PING/PONG。
-- `contracts/npu-registers.md`：文件名保留，内容是 PL `audio_ctrl` 寄存器与 4-LED 状态表（无 NPU）。
+-- `contracts/pl-registers.md`：PL `audio_ctrl` 寄存器与 4-LED 状态表（无 NPU）。
 - `data-model.md`、`research.md`、`quickstart.md`、`tasks.md`。
 
 ## Phases & Status

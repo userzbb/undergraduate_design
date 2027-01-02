@@ -90,7 +90,7 @@ PL no longer has KWS/NPU. `audio_ctrl` AXI4-Lite @0x40000000: ID 0x41554449,
 VERSION 0x00010000, LEDS @0x000C; top `led_n[3:0] = ~LEDS[3:0]`; LED1..4 =
 J14/K14/J18/H18, Bank35 LVCMOS33, active-low (ax7z020 skill). LED bits: 0 stream,
 1 processing (EQ/vocal/denoise), 2 ASR ready, 3 attention (errors incl ASR
-unavailable/noise not learned); 16 combos in `contracts/npu-registers.md`.
+-unavailable/noise not learned); 16 combos in `contracts/pl-registers.md`.
 Board only; local mode does not drive LEDs. Vivado 2026.2 build passed: WNS
 +4.283 ns, WHS +0.098 ns, 408 LUT, 510 FF, XSim TEST_PASS.
 

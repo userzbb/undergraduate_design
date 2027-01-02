@@ -73,7 +73,7 @@
 | 16 | u8[8] | `language` | ASCII，如 `"zh"`、`"en"`、`"unknown"`，零填充 |
 | 24 | u8[1000] | `text` | UTF-8 歌词/字幕文本，零填充；`text_len` 指定有效字节数 |
 
-type 7 保留（原 KWS 结果已移除）。ASR 服务契约见 `contracts/npu-registers.md` §4：板端每 2 s 发送最近 10 s 窗口（48 kHz S16LE，重叠 8 s）到 PC 本地 `POST /v1/transcribe`，支持中文/英文（`language=auto|zh|en`）。
+type 7 保留（原 KWS 结果已移除）。ASR 服务契约见 `contracts/pl-registers.md` §4：板端每 2 s 发送最近 10 s 窗口（48 kHz S16LE，重叠 8 s）到 PC 本地 `POST /v1/transcribe`，支持中文/英文（`language=auto|zh|en`）。
 
 ### 3.8 PING = 9 / PONG = 10（各 8 B）
 PING：`u32 client_ms`；`header.seq` 为 ping 序号。PONG：`u32 client_ms; u32 board_ms`，`header.seq` 回显；`client_ms` 原样返回，PC 用当前单调毫秒减 `client_ms` 得到 RTT。

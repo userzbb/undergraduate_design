@@ -27,7 +27,7 @@
 - [x] Functional requirements map to implementation/contracts/tests
 - [x] Open implementation work recorded in `tasks.md`: real image build, board verification, follow-up model/window merge, release tag
 - [x] Assumptions explicit in `spec.md` (7 items)
-- [x] No stale KWS/NPU requirement; `contracts/npu-registers.md` filename retains legacy name but content is PL `audio_ctrl` + LED map
+- [x] No stale KWS/NPU requirement; `contracts/pl-registers.md` defines PL `audio_ctrl` + LED map
 
 ## Notes
 

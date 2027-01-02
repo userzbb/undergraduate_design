@@ -79,7 +79,7 @@ PC 上运行 `asr/` 本地 ASR 服务（FastAPI + faster-whisper，默认 `large
 - **FR-015**: 客户端 MUST 在刷新/重启后恢复模式、UM/地址、EQ 配置、人声/降噪、ASR 开关/语言/模型、文件路径等（`settings.json` + localStorage 主题/侧边栏等），不自动播放，不持久化瞬时状态。
 - **FR-016**: ASR 服务不可用 MUST NOT 阻塞 EQ/滤波、人声提取、降噪、频谱、播放或配置应用；ASR 错误只在 ASR 卡片/状态内提示，不显示全局“操作失败”；ASR 被强制关闭时其余配置仍成功应用。
 - **FR-017**: 客户端 MUST 对 10 s/2 s 重叠 ASR 结果做文本合并/去重（中文/英文），避免历史字幕重复同一句。
-- **FR-018**: 系统 MUST 提供 `audio_ctrl` AXI4-Lite PL 模块（基址 `0x4000_0000`，ID `0x41554449`，VERSION `0x00010000`，LEDS `0x000C`），`led_n[3:0]` 低有效驱动 LED1..LED4（J14/K14/J18/H18，Bank35 LVCMOS33）；bit0 流、bit1 处理、bit2 ASR、bit3 注意/告警（16 组合见 `contracts/npu-registers.md`）。
+- **FR-018**: 系统 MUST 提供 `audio_ctrl` AXI4-Lite PL 模块（基址 `0x4000_0000`，ID `0x41554449`，VERSION `0x00010000`，LEDS `0x000C`），`led_n[3:0]` 低有效驱动 LED1..LED4（J14/K14/J18/H18，Bank35 LVCMOS33）；bit0 流、bit1 处理、bit2 ASR、bit3 注意/告警（16 组合见 `contracts/pl-registers.md`）。
 - **FR-019**: 系统 MUST 提供新 Yocto layer（`audio-noded` 服务、静态 `192.168.7.2/24`、SSH 公钥、PHY 地址 3）、Vivado 重建脚本/XSim testbench、SDT→machine config→BitBake 镜像构建与 CI workflow。
 - **FR-020**: 托管 CI MUST 跑 `go vet`/`go test`、前端 `npm run build`、`asr` pytest；Windows job MUST 产出 `audio-link.exe` + NSIS 安装包；`release-client.yml` MUST 发布客户端 Release（exe、安装包、SHA256SUMS）。
 - **FR-021**: 自托管硬件/镜像 workflow MUST 通过仓库变量配置 runner 标签与工具路径，不写死机器路径/run ID；文档下载命令 MUST 动态查最新成功 run。

@@ -65,11 +65,10 @@
 
 - **LedState**: 4 bits (bit0 stream, bit1 processing, bit2 ASR, bit3 attention);
   `audio_ctrl` `LEDS` @0x400C; active-low output; 16 combos documented in
-  `contracts/npu-registers.md`; local mode has no LED.
+  `contracts/pl-registers.md`; local mode has no LED.
 - **AudioCtrl registers**: 0x0000 ID=0x41554449, 0x0004 STATUS=0,
   0x0008 VERSION=0x00010000, 0x000C LEDS[3:0].
 - **BoardImage**: new `audio_routed.xsa` (exists), SDT directory, machine
   config, `.wic.xz`, `BOOT.BIN` (uppercase), SHA256SUMS, optional GitHub release.
-- **Old removed entities**: no KWS result/ModelSpec/NPU registers; legacy names
-  remain only in `contracts/npu-registers.md` filename (content is PL register
-  + LED map).
+- **Old removed entities**: no KWS result/ModelSpec/NPU registers; PL register
+  + LED map are in `contracts/pl-registers.md`.

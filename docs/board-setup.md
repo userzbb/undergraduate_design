@@ -240,9 +240,9 @@ Board configuration (already in `audio-noded.service` and `config.json`):
 - `--asr-language auto|zh|en` (or `asr_language`): `auto` auto-detects Chinese /
   English; `zh` and `en` force the language. Subtitle results carry language
   `zh`, `en`, or `unknown` and preserve UTF-8 text.
-- Every 1 s, the board POSTs the latest 3 s window (overlap 2/3) as S16LE to
+- Every 2 s, the board POSTs the latest 10 s window (8 s overlap) as S16LE to
   `${asr-url}/v1/transcribe?start_ms=...&rate=48000&channels=<1|2>&language=...`
-  with a 10 s timeout.
+  with a 30 s timeout.
 - **Optional vocal-fed ASR**: CONFIG `flags` bit3 (`ASR_VOCAL_SOURCE`, default
   `0`) selects the ASR tap. Default `0` sends the raw input and is independent
   of the vocal-extraction button. Set bit3 to `1` (recommended for songs) to
