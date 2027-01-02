@@ -4,8 +4,8 @@
 
 推荐流程：
 
-1. **固定版本烧录产物**：下载 [v1.1.0-board-verified](https://github.com/userzbb/undergraduate_design/releases/tag/v1.1.0-board-verified)（或最新 Release）中的 `.wic.xz` 和 `boot.bin`。
-2. **重新构建**：GitHub Actions → `Build EDF image (self-hosted)` → `Run workflow`；runner 在 Ubuntu VM 上构建并上传 artifact `zcap-edf-<run_number>`（`.wic.xz` + `boot.bin` + `SHA256SUMS`）。详见 [docs/ci.md](ci.md)。
+1. **固定版本烧录产物**：下载 [v1.1.0-board-verified](https://github.com/userzbb/undergraduate_design/releases/tag/v1.1.0-board-verified)（或最新 Release）中的 `.wic.xz` 和 `boot.bin`（v1.1.0 及更早的 Release 用 `boot.bin` 名，烧卡时改成 `BOOT.BIN`）。
+2. **重新构建**：GitHub Actions → `Build EDF image (self-hosted)` → `Run workflow`；runner 在 Ubuntu VM 上构建并上传 artifact `zcap-edf-<run_number>`（`.wic.xz` + `BOOT.BIN` + `SHA256SUMS`）。详见 [docs/ci.md](ci.md)。
 3. **下载到 Win11**：`gh run download <RUN_ID> -D build/release`，产物位于 `build/release/zcap-edf-<n>/`。
 4. **本地重建**（可选）：下表命令仍适用于临时生成 Vivado/XSim/驱动/镜像证据。
 
@@ -37,9 +37,9 @@ cd O:\undergraduate_design
 | `build/test_window.exe` | `gcc -std=c11 -Wall -Wextra -Werror -Ilinux/app tests/test_window.c linux/app/zcap_window.c -o build/test_window.exe` | 无专用技能（直接使用 gcc） |
 | `build/arm/zcap.o`（驱动） | `make -C linux/driver KERNEL_SRC=<xilinx_v2026.2 内核树> ARCH=arm CROSS_COMPILE=arm-amd-linux-gnueabi-` | 无专用技能（直接使用交叉工具链） |
 | `build/arm/zcap`（应用） | `make -C linux/app CC=arm-amd-linux-gnueabi-gcc` | 无专用技能（直接使用交叉工具链） |
-| `.wic.xz` / `boot.bin` | 推荐：GitHub Actions `Build EDF image (self-hosted)` artifact 或 Release；本地：Ubuntu 构建机执行 `bitbake edf-linux-disk-image` + `MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts` | `esw-gen-machine-conf`、`esw-yocto-build` |
+| `.wic.xz` / `BOOT.BIN` | 推荐：GitHub Actions `Build EDF image (self-hosted)` artifact 或 Release；本地：Ubuntu 构建机执行 `bitbake edf-linux-disk-image` + `MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts` | `esw-gen-machine-conf`、`esw-yocto-build` |
 
-> `.wic` 烧录后，必须把同一来源的 `boot.bin` 复制为 SD 卡 FAT 分区根目录的 `BOOT.BIN`；通用机器生成的 `.wic` 不含板级 `BOOT.BIN`。
+> `.wic` 烧录后，必须把同一来源的 `BOOT.BIN` 复制到 SD 卡 FAT 分区根目录；通用机器生成的 `.wic` 不含板级 `BOOT.BIN`。CI artifact 里已命名为 `BOOT.BIN`（deploy 目录的原始文件叫 `boot.bin`，手工构建时要改名）。
 
 ## 保留策略
 

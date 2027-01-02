@@ -71,7 +71,7 @@ jobs:
             --add-config CONFIG_SUBSYSTEM_BOOTMODE_5=y parse-sdt \
             --domain-file "$EDF_ROOT/sources/sources/meta-xilinx/meta-xilinx-standalone-sdt/conf/domainyaml/zynq-linux-only-base.yaml"
 
-      - name: Build .wic and boot.bin
+      - name: Build .wic and BOOT.BIN
         shell: bash
         run: |
           set -eo pipefail
@@ -90,7 +90,7 @@ jobs:
           test -f "$BOOT"
           mkdir -p dist
           cp -L "$WIC" dist/
-          cp -L "$BOOT" dist/boot.bin
+          cp -L "$BOOT" dist/BOOT.BIN
           sha256sum dist/* > dist/SHA256SUMS
 
       - name: Upload workflow artifacts

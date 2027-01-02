@@ -21,7 +21,7 @@
 
 判断规则：**PL bitstream / XSA / SDT 变了 → 需要 Vivado 重新生成硬件；只改软件、驱动、镜像配置 → 只用 Ubuntu EDF 的 `bitbake`。**
 
-## 2. 自托管 runner：构建 `.wic` 与 `boot.bin`
+## 2. 自托管 runner：构建 `.wic` 与 `BOOT.BIN`
 
 `.github/workflows/build-image.yml` 在已初始化 AMD EDF 2026.2 的 Ubuntu 构建机上运行，**不需要 Vivado**（硬件 SDT 由 Windows 硬件 workflow 的 `zcap-sdt` artifact 提供，或复用 Ubuntu 上已有 `sdt-boot`）。runner 需要以下标签：
 
@@ -75,7 +75,7 @@ MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
 
 4. 从 deploy 目录收集：
    - `edf-linux-disk-image-amd-cortexa9thf-neon-common.rootfs.wic.xz`
-   - `boot.bin`
+   - `BOOT.BIN`（deploy 目录里叫 `boot.bin`，这里直接改成 BootROM 要求的 8.3 大写名）
    - `SHA256SUMS`
 5. 上传为 Actions artifact `zcap-edf-<run_number>`，保留 14 天。
 6. 若 `workflow_dispatch` 填了 `release_tag`（例如 `v1.1.0-board-verified`），再把 `dist/*` 上传到该 GitHub Release（会 `--clobber` 同名资产）。
@@ -126,7 +126,7 @@ cd C:\actions-runner-zcap
    - `hardware_run_id`: 上一步的 Windows run ID；
    - `release_tag`: 可选，例如 `v1.2.0`（需先创建该 Release / tag）。
 3. Ubuntu job 会下载 `zcap-sdt`，替换 `~/Projects/ax7z020-edf-2026.2/sdt-boot/`，执行 `gen-machine-conf` 重新生成 `zynq-ax7z020-zcap` 机器配置，再执行 `bitbake edf-linux-disk-image` 与 `MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts`，上传 `zcap-edf-<run_number>` artifact（`.wic.xz`、`boot.bin`、`SHA256SUMS`），并把产物附到 `release_tag`（若填写）。
-4. 不填 `hardware_run_id` 时沿用 Ubuntu 上现有 SDT/机器配置，只重建 `.wic`/`boot.bin`。
+4. 不填 `hardware_run_id` 时沿用 Ubuntu 上现有 SDT/机器配置，只重建 `.wic`/`BOOT.BIN`。
 
 ## 4. 下载 CI 产物到本地
 
@@ -156,7 +156,7 @@ gh run list --workflow=build-image.yml --status success --limit 1 --json databas
 ```text
 build/release/zcap-edf-<run_number>/
   edf-linux-disk-image-amd-cortexa9thf-neon-common.rootfs.wic.xz
-  boot.bin
+  BOOT.BIN
   SHA256SUMS
 build/hardware/zcap-hardware-<run_number>/
   zcap_routed.xsa
@@ -169,4 +169,4 @@ build/hardware/zcap-sdt/
   sdt-boot.tar.gz
 ```
 
-烧卡使用 `build/release/zcap-edf-<run_number>/...rootfs.wic.xz`，烧完把同目录 `boot.bin` 复制到卡 FAT 分区根目录并改名为 `BOOT.BIN`。
+烧卡使用 `build/release/zcap-edf-<run_number>/...rootfs.wic.xz`，烧完把同目录的 `BOOT.BIN` 复制到卡 FAT 分区根目录（产物里已经是大写，不用改名）。

@@ -175,7 +175,7 @@ make clean                 # 只清 *.o/*.ko/*.cmd，不再删 compile_commands.
 **推荐**：不要本地手工 scp 大文件，用 GitHub Actions（runner 已注册为 Ubuntu VM 上的 `zcap-edf-vm`）：
 
 - 手动触发 `Build EDF image (self-hosted)`，或 `gh workflow run build-image.yml --ref main`；
-- 产物在 Actions artifact `zcap-edf-<run_number>`（`.wic.xz`、`boot.bin`、`SHA256SUMS`），也可填 `release_tag` 附到已有 Release；
+- 产物在 Actions artifact `zcap-edf-<run_number>`（`.wic.xz`、`BOOT.BIN`、`SHA256SUMS`），也可填 `release_tag` 附到已有 Release；
 - 本地 Windows 下载：`gh run download <RUN_ID> -D build/release`；
 - 配置与 runner 说明见 [docs/ci.md](ci.md)。本地 `build/` 已清理，只在需要临时重建时执行下面的命令。
 
@@ -197,7 +197,7 @@ MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts   # boot.bin
 | `zcap.ko`（进 rootfs 的那份） | `sources/build/tmp/work/amd_cortexa9thf_neon_common-amd-linux-gnueabi/zcap-module/1.0/image/usr/lib/modules/6.18.40-xilinx-g85261a88dc95/updates/zcap.ko` |
 | `zcap` 程序 | `sources/build/tmp/work/cortexa9t2hf-neon-amd-linux-gnueabi/zcap/1.0/image/usr/bin/zcap` |
 
-烧录 `.wic` 后还必须把 `boot.bin` 复制到 SD 卡 FAT 分区根目录并命名为 `BOOT.BIN`（Zynq BootROM 只从这里读取启动镜像；通用机器生成的 `.wic` 不含板级 `BOOT.BIN`）。`zcap` recipe 同时安装：
+烧录 `.wic` 后还必须把 `BOOT.BIN` 复制到 SD 卡 FAT 分区根目录（Zynq BootROM 只认 8.3 大写名 `BOOT.BIN`；CI artifact 里已改名，本地 deploy 目录里叫 `boot.bin`，要手动改名；通用机器生成的 `.wic` 不含板级 `BOOT.BIN`）。`zcap` recipe 同时安装：
 
 - `/etc/systemd/network/10-eth0-static.network`：`eth0` 静态地址 `192.168.7.2/24`（systemd-networkd 启用）。
 - `/home/amd-edf/.ssh/authorized_keys`：Windows 主机公钥（UID/GID 1000，目录 700，文件 600）。

@@ -157,7 +157,7 @@ bitbake edf-linux-disk-image                                # 默认 MACHINE=amd
 MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
 ```
 
-烧录 `.wic` 到 SD 卡后，必须把同一来源的 `boot.bin`（GitHub Release / Actions artifact 中的 `boot.bin`，或本地手工构建的 `build/release/boot.bin`）复制到 SD 卡 FAT 分区根目录并命名为 `BOOT.BIN`；`edf-linux-disk-image` 使用通用机器，不含板级 `BOOT.BIN`，缺它 BootROM 不会启动。板卡实测 PHY MDIO 地址为 3（设备树片段已改为 `ethernet-phy@3`）。
+烧录 `.wic` 到 SD 卡后，必须把同一来源的 `BOOT.BIN`（Actions artifact / 新 Release 中已命名为 `BOOT.BIN`；v1.1.0 及更早 Release 和本地手工构建的 deploy 文件叫 `boot.bin`，复制后改名）复制到 SD 卡 FAT 分区根目录；`edf-linux-disk-image` 使用通用机器，不含板级 `BOOT.BIN`，缺它 BootROM 不会启动。板卡实测 PHY MDIO 地址为 3（设备树片段已改为 `ethernet-phy@3`）。
 
 具体机器配置和当前构建环境见 [artifacts/environment.md](artifacts/environment.md) 与 [specs/001-zynq-triggered-capture/quickstart.md](specs/001-zynq-triggered-capture/quickstart.md)。**Ubuntu 上需要手工配置的全部内容（EDF 检出、AppArmor、代码 clone、SDT/机器配置、`bblayers.conf`/`local.conf`、clangd 数据库、构建命令与产物）见 [docs/edf-ubuntu-setup.md](docs/edf-ubuntu-setup.md)。**
 
@@ -165,10 +165,10 @@ MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts
 
 不需要本地保留 `build/`，也不需要手工 `scp` 取镜像：
 
-- **GitHub Actions（自托管 runner）**：`Actions → Build EDF image (self-hosted) → Run workflow`。runner 在 Ubuntu VM 上执行 `bitbake edf-linux-disk-image` 与 `MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts`，上传 artifact `zcap-edf-<run_number>`（含 `.wic.xz`、`boot.bin`、`SHA256SUMS`）；填写 `release_tag` 时会附到已有 GitHub Release。
+- **GitHub Actions（自托管 runner）**：`Actions → Build EDF image (self-hosted) → Run workflow`。runner 在 Ubuntu VM 上执行 `bitbake edf-linux-disk-image` 与 `MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts`，上传 artifact `zcap-edf-<run_number>`（含 `.wic.xz`、`BOOT.BIN`、`SHA256SUMS`）；填写 `release_tag` 时会附到已有 GitHub Release。
 - **Vivado 自托管运行（Windows）**：`Actions → Build hardware bitstream (self-hosted Windows) → Run workflow` 生成 `zcap_routed.xsa` / 原始 `.bit` artifact；runner 需装 Vivado 2026.2 与标签 `self-hosted, Windows, X64, zcap-vivado`。
 - **轻量托管 CI**：push/PR 自动运行 `tests/test_host.py`、`tests/test_window.c`、`tests/test_terminal.c` 编译检查（不产出镜像）。
-- **固定版本烧录产物**：直接下载 [Latest Release](https://github.com/userzbb/undergraduate_design/releases/latest) 的 `.wic.xz` 与 `boot.bin`。
+- **固定版本烧录产物**：直接下载 [Latest Release](https://github.com/userzbb/undergraduate_design/releases/latest) 的 `.wic.xz` 与 `BOOT.BIN`（旧 Release 仍是 `boot.bin`）。
 - 下载到本地到 `build/release/`：`gh run download <RUN_ID> -D build/release`（会生成 `zcap-edf-<n>/` 子目录）。runner 注册、路径和触发说明见 [docs/ci.md](docs/ci.md)。
 
 ### 6. 上板验收（有板时）
