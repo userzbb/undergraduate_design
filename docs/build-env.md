@@ -63,6 +63,30 @@ and stages the binary into
 `build-image.yml` calls this script itself, so no manual step is needed before
 dispatching the image workflow.
 
+The optional hardware DSP accelerator also ships an out-of-tree kernel module
+recipe `linux/image/meta-audio/recipes-kernel/audio-dma/audio-dma_0.1.bb`
+(`inherit module`, `KERNEL_MODULE_AUTOLOAD += "audio_dma"`, source
+`files/audio_dma.c` + `files/Makefile`); `audio-noded` `RRECOMMENDS` it, so a
+normal `bitbake edf-linux-disk-image` builds and installs `audio_dma.ko` and
+its `/dev/audio_dma` char device. The module is built by the kernel's own
+kbuild via `module.bbclass` (`STAGING_KERNEL_DIR`/`STAGING_KERNEL_BUILDDIR`)
+with the Yocto cross toolchain — no Go or host toolchain is involved. No
+manual staging step is required for the `.bb` recipe.
+
+Manual out-of-tree compile check (used to verify the module against the EDF
+2026.2 kernel tree, Linux `6.18.40-xilinx` ARMv7, on the Ubuntu host; no
+BitBake run): point `PATH` at the task's `gcc-cross-arm` and `binutils-cross-arm`
+`usr/bin/arm-amd-linux-gnueabi` directories under
+`$AUDIO_PROJECT/../tmp/sysroots-components/x86_64/`, then
+
+```bash
+export ARCH=arm CROSS_COMPILE=arm-amd-linux-gnueabi-
+make -C <kernel-source-dir> O=<kernel-build-artifacts-dir> M=<audio-dma files dir> modules
+```
+
+The kernel module recipe itself was only statically reviewed outside BitBake;
+the module `.ko` did compile cleanly with the EDF kernel build tree.
+
 ### 2.4 PL build and simulation
 
 ```powershell

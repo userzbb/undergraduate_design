@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/userzbb/undergraduate_design/internal/hwdsp"
 	"github.com/userzbb/undergraduate_design/internal/protocol"
 )
 
@@ -26,6 +27,14 @@ func (s *Server) processInputBlockLocked(in []int16, now uint32) {
 	for i := range audioBlockFrames {
 		s.blkL[i] = float64(in[2*i])
 		s.blkR[i] = float64(in[2*i+1])
+	}
+
+	if s.hwActive {
+		if s.processHWBlockLocked(in, now, start) {
+			return
+		}
+		// Hardware failed mid-block: fallbackToCPULocked already reset the
+		// CPU chain and cleared the HW flags; process this block on CPU.
 	}
 
 	// Main STFT path: vocal (if enabled) -> noise learning / denoise.
@@ -57,24 +66,8 @@ func (s *Server) processInputBlockLocked(in []int16, now uint32) {
 
 	// ASR vocal-only path: compute vocal+denoise STFT for ASR without
 	// altering playback output when VocalEnabled is false.
-	needVocalOnly := s.cfg.ASREnabled && s.asrReady() && s.cfg.ASRVocalSource && !s.cfg.VocalEnabled
-	if needVocalOnly {
-		fn2 := func(lRe, lIm, rRe, rIm []float64) {
-			s.asrVocal.ProcessFrame(lRe, lIm, rRe, rIm)
-			if s.cfg.DenoiseEnabled && s.noiseReady {
-				s.asrDenoise.ProcessFrame(lRe, lIm, rRe, rIm, s.cfg.DenoiseStrength)
-			}
-		}
-		aL, aR := s.asrStft.Process(s.blkL, s.blkR, fn2)
-		s.asrFifoL = append(s.asrFifoL, aL...)
-		s.asrFifoR = append(s.asrFifoR, aR...)
-		if len(s.asrFifoL) < audioBlockFrames {
-			s.asrFifoL = append(s.asrFifoL, make([]float64, audioBlockFrames-len(s.asrFifoL))...)
-			s.asrFifoR = append(s.asrFifoR, make([]float64, audioBlockFrames-len(s.asrFifoR))...)
-		}
-		copy(s.asrPreL, s.asrFifoL[:audioBlockFrames])
-		copy(s.asrPreR, s.asrFifoR[:audioBlockFrames])
-		s.dropASRFIFO(audioBlockFrames)
+	if s.needASRVocalOnlyLocked() {
+		s.processASRVocalPathLocked()
 	}
 
 	// Biquad EQ and final int16 clamp (preL/preR are pre-EQ floats).
@@ -107,7 +100,14 @@ func (s *Server) processInputBlockLocked(in []int16, now uint32) {
 
 	s.inputFrames += audioBlockFrames
 	s.outputFrames += audioBlockFrames
+	s.recordProcSince(start)
 
+	// Send output audio block.
+	s.sendAudioLocked(now)
+	s.updateLEDsLocked()
+}
+
+func (s *Server) recordProcSince(start time.Time) {
 	elapsed := time.Since(start).Microseconds()
 	if elapsed < 0 {
 		elapsed = 0
@@ -116,10 +116,101 @@ func (s *Server) processInputBlockLocked(in []int16, now uint32) {
 		elapsed = math.MaxUint32
 	}
 	s.recordProcLocked(uint32(elapsed))
+}
 
-	// Send output audio block.
+// needASRVocalOnlyLocked reports the edge case where ASR wants the vocal
+// stream but the main playback path must stay unprocessed (VocalEnabled false).
+func (s *Server) needASRVocalOnlyLocked() bool {
+	return s.cfg.ASREnabled && s.asrReady() && s.cfg.ASRVocalSource && !s.cfg.VocalEnabled
+}
+
+// processASRVocalPathLocked runs the dedicated CPU vocal(+denoise) STFT used
+// only for the ASR tap when VocalEnabled is false. It never alters playback.
+func (s *Server) processASRVocalPathLocked() {
+	fn := func(lRe, lIm, rRe, rIm []float64) {
+		s.asrVocal.ProcessFrame(lRe, lIm, rRe, rIm)
+		if s.cfg.DenoiseEnabled && s.noiseReady {
+			s.asrDenoise.ProcessFrame(lRe, lIm, rRe, rIm, s.cfg.DenoiseStrength)
+		}
+	}
+	aL, aR := s.asrStft.Process(s.blkL, s.blkR, fn)
+	s.asrFifoL = append(s.asrFifoL, aL...)
+	s.asrFifoR = append(s.asrFifoR, aR...)
+	if len(s.asrFifoL) < audioBlockFrames {
+		s.asrFifoL = append(s.asrFifoL, make([]float64, audioBlockFrames-len(s.asrFifoL))...)
+		s.asrFifoR = append(s.asrFifoR, make([]float64, audioBlockFrames-len(s.asrFifoR))...)
+	}
+	copy(s.asrPreL, s.asrFifoL[:audioBlockFrames])
+	copy(s.asrPreR, s.asrFifoR[:audioBlockFrames])
+	s.dropASRFIFO(audioBlockFrames)
+}
+
+// processHWBlockLocked runs one 240-frame block through the hardware DSP
+// backend. It returns true when the block was sent; false means the backend
+// failed and fallbackToCPULocked already switched to the CPU chain.
+func (s *Server) processHWBlockLocked(in []int16, now uint32, start time.Time) bool {
+	hw := s.opt.HW
+	if hw == nil {
+		s.fallbackToCPULocked("backend missing")
+		return false
+	}
+	// The hardware output stream carries the same fixed 512-frame delay as
+	// the Go STFT + latency FIFO path, so no extra alignment is applied.
+	if err := hw.Process(in, s.outPCM); err != nil {
+		s.fallbackToCPULocked("process: " + err.Error())
+		return false
+	}
+	st, err := hw.Status()
+	if err != nil {
+		s.fallbackToCPULocked("status: " + err.Error())
+		return false
+	}
+	if st&hwdsp.StatusError != 0 {
+		s.fallbackToCPULocked("audio_dsp overflow/error status")
+		return false
+	}
+	if s.noiseLearn {
+		progress := hw.LearnProgress()
+		s.learnCount = progress
+		if progress >= hwdsp.NoiseFrames || st&hwdsp.StatusNoiseReady != 0 {
+			s.noiseLearn = false
+			s.learnCount = 0
+			s.noiseReady = true
+			s.lastConfigError = 0
+		}
+	}
+	// Keep the CPU spectrum analyzer warm for a fallback; telemetry while
+	// active reads the hardware bins at 0x3000 in sendSpectrumLocked.
+	s.spectrum.PushInterleaved(s.outPCM)
+
+	if s.cfg.ASREnabled && s.asrReady() {
+		switch {
+		case s.cfg.ASRVocalSource && s.cfg.VocalEnabled:
+			// No hardware ASR-tap context: feed the ASR tap from the main
+			// hardware output (post-EQ mono mix).
+			for i := range audioBlockFrames {
+				s.asrMono[i] = clampSample(0.5 * (float64(s.outPCM[2*i]) + float64(s.outPCM[2*i+1])))
+			}
+			s.appendASRTapLocked(nil, s.asrMono)
+		case s.cfg.ASRVocalSource: // && !VocalEnabled
+			// Vocal-only ASR edge case keeps the existing CPU STFT path.
+			s.processASRVocalPathLocked()
+			for i := range audioBlockFrames {
+				s.asrMono[i] = clampSample(0.5 * (s.asrPreL[i] + s.asrPreR[i]))
+			}
+			s.appendASRTapLocked(nil, s.asrMono)
+		default:
+			s.appendASRTapLocked(in, nil)
+		}
+	}
+
+	s.inputFrames += audioBlockFrames
+	s.outputFrames += audioBlockFrames
+	s.recordProcSince(start)
+
 	s.sendAudioLocked(now)
 	s.updateLEDsLocked()
+	return true
 }
 
 // dropFIFO removes n frames from the playback pre-EQ FIFOs while compacting

@@ -14,6 +14,7 @@ import (
 
 	"github.com/userzbb/undergraduate_design/internal/asr"
 	"github.com/userzbb/undergraduate_design/internal/dsp"
+	"github.com/userzbb/undergraduate_design/internal/hwdsp"
 	"github.com/userzbb/undergraduate_design/internal/pl"
 	"github.com/userzbb/undergraduate_design/internal/protocol"
 )
@@ -51,6 +52,7 @@ func (c realClock) NowMs() uint32 {
 type Options struct {
 	Address string // UDP listen address, default ":9100"
 	PL      pl.Device
+	HW      hwdsp.Backend // optional hardware DSP backend (nil = CPU only)
 	ASR     *asr.Client
 	Clock   Clock
 	Logger  *log.Logger
@@ -147,6 +149,14 @@ type Server struct {
 	nextSpectrumMs uint32
 	statusSeq      uint32
 	spectrumSeq    uint32
+
+	// Hardware DSP accelerator (AXI DMA + audio_dsp). hwActive is true only
+	// while the current stream is processed by hardware; any probe failure,
+	// DMA timeout or overflow clears it and falls back to the CPU chain.
+	hwActive        bool
+	hwSpectrum      [hwdsp.SpectrumBins]uint16
+	hwSpectrumSeq   uint32
+	hwSpectrumValid bool
 
 	// LEDs.
 	ledWritten uint8
@@ -460,6 +470,7 @@ func (s *Server) handleConfigLocked(hdr protocol.Header, payload []byte, now uin
 	if cfg.VocalEnabled != old.VocalEnabled {
 		s.denoise.ResetSmoothing()
 	}
+	s.syncHWConfigLocked()
 	if cfg.NoiseLearn {
 		s.startNoiseLearningLocked()
 	}
@@ -515,6 +526,11 @@ func (s *Server) startNoiseLearningLocked() {
 	s.denoise.ResetSmoothing()
 	s.asrDenoise.ResetProfile()
 	s.asrDenoise.ResetSmoothing()
+	if s.hwActive {
+		if err := s.opt.HW.StartNoiseLearn(); err != nil {
+			s.fallbackToCPULocked("noise learn start: " + err.Error())
+		}
+	}
 }
 
 func (s *Server) cancelNoiseLearningLocked() {
@@ -578,6 +594,16 @@ func (s *Server) beginSessionLocked(session uint32, now uint32) {
 	s.procCount = 0
 	s.resetASRVocalPathLocked()
 	s.resetASRTapLocked(true)
+	s.hwActive = false
+	s.hwSpectrumValid = false
+	if s.cfg.HWAccel && s.opt.HW != nil {
+		if !s.opt.HW.Ready() {
+			s.opt.HW.Reprobe()
+		}
+		if s.opt.HW.Ready() {
+			s.startHWHardwareLocked()
+		}
+	}
 	s.updateLEDsLocked()
 }
 
@@ -588,6 +614,8 @@ func (s *Server) stopStreamLocked(now uint32) {
 	s.streamActive = false
 	s.pending = make(map[uint32][]int16)
 	s.hasGap = false
+	s.hwActive = false
+	s.hwSpectrumValid = false
 	s.cancelNoiseLearningLocked()
 	s.asrGen++ // discard in-flight ASR results for the stopped stream
 	s.updateLEDsLocked()
@@ -604,6 +632,119 @@ func (s *Server) resetDSPLocked() {
 	s.spectrum.Reset()
 	s.resetASRVocalPathLocked()
 	s.resetASRTapLocked(false)
+	if s.hwActive {
+		if err := s.opt.HW.BeginSession(s.cfg); err != nil {
+			s.fallbackToCPULocked("dsp reset: " + err.Error())
+			return
+		}
+		s.hwSpectrumValid = false
+		// The hardware soft reset clears the learned noise profile; restart
+		// learning so denoise stays available.
+		if s.noiseLearn || (s.cfg.DenoiseEnabled && s.noiseReady) {
+			s.noiseReady = false
+			s.noiseLearn = true
+			s.learnCount = 0
+			s.denoise.ResetProfile()
+			s.asrDenoise.ResetProfile()
+			if err := s.opt.HW.StartNoiseLearn(); err != nil {
+				s.fallbackToCPULocked("noise learn restart: " + err.Error())
+			}
+		}
+	}
+}
+
+// hwAvailableLocked reports whether the hardware backend is probed and not
+// faulted. Reprobe is done by callers when a new CONFIG requests HW accel.
+func (s *Server) hwAvailableLocked() bool {
+	return s.opt.HW != nil && s.opt.HW.Ready()
+}
+
+// startHWHardwareLocked begins a hardware DSP session for the current stream.
+// On failure the CPU path stays active and the error is logged.
+func (s *Server) startHWHardwareLocked() bool {
+	if s.opt.HW == nil {
+		return false
+	}
+	if err := s.opt.HW.BeginSession(s.cfg); err != nil {
+		s.logf("hw dsp: begin session failed: %v; using CPU DSP", err)
+		s.hwActive = false
+		s.hwSpectrumValid = false
+		return false
+	}
+	s.hwActive = true
+	s.hwSpectrumValid = false
+	// A hardware soft reset clears the learned noise profile. If the CPU
+	// session already had a profile and denoise is enabled, relearn on the
+	// hardware so denoise stays active after the switch.
+	if s.cfg.DenoiseEnabled && s.noiseReady {
+		if err := s.opt.HW.StartNoiseLearn(); err != nil {
+			s.fallbackToCPULocked("noise learn restarted on switch: " + err.Error())
+			return false
+		}
+		s.noiseReady = false
+		s.noiseLearn = true
+		s.learnCount = 0
+	}
+	return true
+}
+
+// syncHWConfigLocked reconciles the active processing path with s.cfg after a
+// CONFIG was accepted. Any hardware failure falls back to the CPU chain.
+func (s *Server) syncHWConfigLocked() {
+	if s.opt.HW == nil {
+		s.hwActive = false
+		return
+	}
+	// Probe at CONFIG time: a faulted device gets one Reprobe attempt.
+	if s.cfg.HWAccel && !s.opt.HW.Ready() {
+		s.opt.HW.Reprobe()
+	}
+	wantHW := s.cfg.HWAccel && s.opt.HW.Ready()
+	switch {
+	case wantHW && !s.hwActive && s.streamActive:
+		s.startHWHardwareLocked()
+	case wantHW && s.hwActive:
+		if err := s.opt.HW.ApplyConfig(s.cfg); err != nil {
+			s.fallbackToCPULocked("apply config: " + err.Error())
+		}
+	case !wantHW && s.hwActive:
+		s.fallbackToCPULocked("hardware acceleration disabled or unavailable")
+	}
+}
+
+// fallbackToCPULocked switches the current session from the hardware path to
+// the existing CPU DSP chain. Playback continues with the next block; the CPU
+// chain restarts cleanly (512-frame latency FIFO prefilled). A noise profile
+// learned on hardware is not readable by the CPU denoiser, so denoise learning
+// restarts transparently when it was active.
+func (s *Server) fallbackToCPULocked(reason string) {
+	if !s.hwActive {
+		return
+	}
+	s.logf("hw dsp fallback to CPU: %s", reason)
+	s.hwActive = false
+	s.hwSpectrumValid = false
+
+	s.clipBase += s.chain.Clipped()
+	s.chain = newChainFromConfig(s.cfg)
+	s.stft.Reset()
+	s.vocal.Reset()
+	s.denoise.ResetSmoothing()
+	s.fifoL = fillLatency(s.fifoL, s.stft.Latency())
+	s.fifoR = fillLatency(s.fifoR, s.stft.Latency())
+	s.spectrum.Reset()
+	s.resetASRVocalPathLocked()
+	if s.cfg.DenoiseEnabled && s.noiseReady {
+		s.noiseReady = false
+		s.noiseLearn = true
+		s.learnCount = 0
+		s.denoise.ResetProfile()
+		s.asrDenoise.ResetProfile()
+	} else if s.noiseLearn {
+		s.learnCount = 0
+		s.denoise.ResetProfile()
+		s.asrDenoise.ResetProfile()
+	}
 }
 
 func (s *Server) handleAudioLocked(hdr protocol.Header, payload []byte, now uint32) {
@@ -789,6 +930,12 @@ func (s *Server) buildStatusLocked(now uint32) protocol.Status {
 	if s.cfg.ASREnabled && s.asrReady() {
 		flags |= protocol.FlagASRActive
 	}
+	if s.hwAvailableLocked() {
+		flags |= protocol.FlagHWReady
+	}
+	if s.hwActive {
+		flags |= protocol.FlagHWActive
+	}
 	return protocol.Status{
 		UptimeMs:        now,
 		Session:         s.session,
@@ -807,7 +954,24 @@ func (s *Server) buildStatusLocked(now uint32) protocol.Status {
 }
 
 func (s *Server) sendSpectrumLocked(now uint32) {
-	mags := s.spectrum.Magnitudes(nil)
+	var mags []uint16
+	if s.hwActive && s.opt.HW != nil {
+		seq, changed, err := s.opt.HW.ReadSpectrum(s.hwSpectrum[:])
+		if err != nil {
+			s.fallbackToCPULocked("spectrum: " + err.Error())
+		} else {
+			if changed {
+				s.hwSpectrumSeq = seq
+				s.hwSpectrumValid = true
+			}
+			if s.hwSpectrumValid {
+				mags = s.hwSpectrum[:]
+			}
+		}
+	}
+	if mags == nil {
+		mags = s.spectrum.Magnitudes(nil)
+	}
 	payload, err := protocol.EncodeSpectrum(s.outputFrames, mags)
 	if err != nil {
 		return

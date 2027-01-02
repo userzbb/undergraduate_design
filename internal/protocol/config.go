@@ -18,8 +18,11 @@ const (
 	FlagDenoise        uint8 = 1 << 1
 	FlagASR            uint8 = 1 << 2
 	FlagASRVocalSource uint8 = 1 << 3
-	FlagHWAccel        uint8 = 1 << 4
-	flagMask           uint8 = FlagVocal | FlagDenoise | FlagASR | FlagASRVocalSource | FlagHWAccel
+	// FlagHWAccel requests board hardware DSP acceleration (AXI DMA +
+	// audio_dsp). Backward compatible: old boards ignore the bit and old
+	// clients leave it clear (CPU DSP).
+	FlagHWAccel uint8 = 1 << 4
+	flagMask    uint8 = FlagVocal | FlagDenoise | FlagASR | FlagASRVocalSource | FlagHWAccel
 )
 
 type StageType uint8
@@ -70,9 +73,9 @@ type Config struct {
 	DenoiseEnabled  bool
 	ASREnabled      bool
 	ASRVocalSource  bool
+	HWAccel         bool
 	DenoiseStrength uint8
 	NoiseLearn      bool
-	HWAccel         bool
 	Stages          []Stage
 }
 

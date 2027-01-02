@@ -13,12 +13,23 @@ drivers, or image files are included.
   `/home/amd-edf/.ssh/authorized_keys` (public key only).
 - `recipes-bsp/audio-dts/files/audio-board.dtsi` — GEM0 PHY address 3
   fragment and integration notes in `recipes-bsp/audio-dts/README.md`.
+- `recipes-kernel/audio-dma/audio-dma_0.1.bb` — out-of-tree module
+  (`inherit module`, `KERNEL_MODULE_AUTOLOAD += "audio_dma"`) providing the
+  64 KB coherent AXI DMA buffer char device `/dev/audio_dma` (16 × 4 KB slots,
+  `mmap` + `ioctl` physical address/size) for the hardware DSP accelerator
+  (`audio_dsp_top` @ `0x40010000`, AXI DMA @ `0x40020000`). The `audio-noded`
+  recipe `RRECOMMENDS` it; absent hardware or a missing device node simply
+  keeps the CPU DSP path.
 
 Architecture B: speech recognition runs as a PC local ASR service (Chinese /
 English); the board daemon only calls `${asr_url}/v1/transcribe` over HTTP
-(service is not installed in this image). The PL is the minimal `audio_ctrl`
-AXI4-Lite block (ID/VERSION/LEDS for the 4 board LEDs at `0x40000000`).
-No model or firmware blobs are staged into this layer.
+(service is not installed in this image). The PL contains the `audio_ctrl`
+AXI4-Lite block (ID/VERSION/LEDS for the 4 board LEDs at `0x40000000`) and,
+when the hardware merge is present, `audio_dsp_top` (`0x40010000`) + Xilinx
+AXI DMA (`0x40020000`). The daemon uses the latter only when the client sets
+CONFIG `FlagHWAccel` and the probe succeeds; otherwise (and on any runtime
+fault) it falls back to the built-in CPU DSP. No model or firmware blobs are
+staged into this layer.
 
 ## Assumptions (verify on the EDF runner)
 
@@ -34,6 +45,13 @@ No model or firmware blobs are staged into this layer.
   config was generated from the hardware workflow's SDT via `gen-machine-conf`.
 - `audio-noded` is built outside BitBake by `scripts/build-board.sh`; the
   recipe never compiles Go and fails clearly if the binary is missing.
+- `audio-dma` is built inside BitBake by `module.bbclass` against the EDF
+  kernel (`STAGING_KERNEL_DIR`). Its `.ko` was verified by a manual out-of-tree
+  kbuild against the EDF 2026.2 kernel build tree (Linux 6.18.40-xilinx,
+  ARMv7); a full BitBake build of the recipe is still unverified here.
+- `/dev/audio_dma` node creation relies on devtmpfs/udev in the systemd image;
+  `KERNEL_MODULE_AUTOLOAD` loads `audio_dma` at boot. If the node is missing,
+  `audio-noded` logs `HW DSP unavailable` and runs CPU-only.
 - The image runner (`zior`) needs `gh` on `PATH` for `hardware_run_id`
   artifact downloads (`apt-get install gh`). `build-image.yml` sources
   `AUDIO_EDF_SOURCES` (`audio-init.sh`) which rsyncs `linux/` into the stable

@@ -15,8 +15,12 @@ const (
 	FlagDenoiseActive uint32 = 1 << 5
 	FlagVocalActive   uint32 = 1 << 6
 	FlagASRActive     uint32 = 1 << 7
-	FlagHWReady       uint32 = 1 << 8
-	FlagHWActive      uint32 = 1 << 9
+	// FlagHWReady reports that the board hardware DSP probe succeeded
+	// (audio_dsp ID/VERSION + AXI DMA + coherent DMA buffer).
+	FlagHWReady uint32 = 1 << 8
+	// FlagHWActive reports that the current stream is processed by the
+	// hardware DSP path; cleared on CPU fallback.
+	FlagHWActive uint32 = 1 << 9
 )
 
 // Status is the 64-byte STATUS payload.
