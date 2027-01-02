@@ -1,4 +1,4 @@
-package hwdsp
+package hwdspmodel
 
 import (
 	"flag"
@@ -182,7 +182,7 @@ func TestVectors(t *testing.T) {
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatalf("read vectors dir: %v (run: go test ./internal/hwdsp -run TestVectors -update)", err)
+		t.Fatalf("read vectors dir: %v (run: go test ./tools/hwdspmodel -run TestVectors -update)", err)
 	}
 	var files []string
 	for _, e := range entries {

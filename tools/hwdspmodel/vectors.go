@@ -1,4 +1,4 @@
-package hwdsp
+package hwdspmodel
 
 import (
 	"bufio"

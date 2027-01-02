@@ -1,4 +1,4 @@
-package hwdsp
+package hwdspmodel
 
 // vocalState holds the temporal mask smoothing state (per bin, UQ1.16).
 type vocalState struct {

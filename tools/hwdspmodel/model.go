@@ -1,4 +1,4 @@
-package hwdsp
+package hwdspmodel
 
 // Frame is one stereo PCM frame; the hardware packs it as
 // tdata[15:0] = L (S16), tdata[31:16] = R (S16).

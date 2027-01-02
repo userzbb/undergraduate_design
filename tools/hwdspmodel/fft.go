@@ -1,4 +1,4 @@
-package hwdsp
+package hwdspmodel
 
 // Fixed-point radix-2 decimation-in-time FFT sharing one twiddle table.
 //

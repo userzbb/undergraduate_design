@@ -12,7 +12,7 @@
 //   - S16 clamp
 //
 // See specs/001-audio-studio/contracts/hw-dsp.md and docs/hw-dsp.md.
-package hwdsp
+package hwdspmodel
 
 import "math"
 

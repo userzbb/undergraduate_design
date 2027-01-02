@@ -1,4 +1,4 @@
-package hwdsp
+package hwdspmodel
 
 // spectrumState implements the 1024-point Hann spectrum analyzer over the
 // final mono output mix ((L+R)/2), snapshotting 512 magnitudes (uint16)

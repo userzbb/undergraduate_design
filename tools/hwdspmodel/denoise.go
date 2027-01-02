@@ -1,4 +1,4 @@
-package hwdsp
+package hwdspmodel
 
 // denoiseState implements the stationary spectral-subtraction denoiser:
 // 375-frame noise profile learning (per channel, bins 0..256), per-channel
