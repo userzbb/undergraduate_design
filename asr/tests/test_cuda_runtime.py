@@ -141,7 +141,8 @@ def test_auto_device_constructs_cuda_model_with_registered_dlls(monkeypatch):
     assert call["compute_type"] == "float16"
     assert _FakeWhisperModel.last_transcribe["beam_size"] == 2
     assert _FakeWhisperModel.last_transcribe["condition_on_previous_text"] is False
-    assert _FakeWhisperModel.last_transcribe["vad_filter"] is False
+    assert _FakeWhisperModel.last_transcribe["vad_filter"] is True
+    assert _FakeWhisperModel.last_transcribe["vad_parameters"]["threshold"] < 0.5
     assert _FakeWhisperModel.last_transcribe["language"] is None  # auto
     assert backend.info()["device"] == "cuda"
 

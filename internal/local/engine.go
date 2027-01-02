@@ -1020,7 +1020,7 @@ func (e *Engine) appendFinalSentenceLocked(base client.ASRRecord, text string, s
 		return
 	}
 	for _, prev := range e.recentFinalKeys {
-		if prev == key {
+		if captionsNearDuplicate(prev, key) {
 			return
 		}
 	}
