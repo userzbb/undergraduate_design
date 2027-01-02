@@ -34,6 +34,7 @@ jobs:
       AUDIO_PROJECT: ${{ vars.AUDIO_PROJECT }}
       AUDIO_BOARD_MACHINE: ${{ vars.AUDIO_BOARD_MACHINE }}
       AUDIO_SDT_DIR: ${{ vars.AUDIO_SDT_DIR }}
+      AUDIO_DOMAIN_FILE: ${{ vars.AUDIO_DOMAIN_FILE }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -103,6 +104,8 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
+          repo_root="$PWD"
+          sdt_stage="$repo_root/build/sdt"
           edf_env="$AUDIO_EDF_SOURCES"
           if [ -d "$edf_env" ]; then
             if [ -f "$edf_env/settings.sh" ]; then
@@ -121,6 +124,47 @@ jobs:
           set -u
           cd "$AUDIO_PROJECT"
           export MACHINE="$AUDIO_BOARD_MACHINE"
+          machine_conf="$AUDIO_PROJECT/conf/machine/$MACHINE.conf"
+          if [ ! -f "$machine_conf" ]; then
+            echo "error: machine configuration not found: $machine_conf" >&2
+            exit 1
+          fi
+          sdt_dir="$(sed -n 's/^SDT_URI = "file:\/\/\(.*\)"/\1/p' "$machine_conf" | head -n 1)"
+          if [ -z "$sdt_dir" ]; then
+            echo "error: SDT_URI not found in $machine_conf" >&2
+            exit 1
+          fi
+          mkdir -p "$sdt_dir"
+          if [ "$sdt_stage" != "$sdt_dir" ]; then
+            rsync -a --delete "$sdt_stage/" "$sdt_dir/"
+          fi
+          if [ ! -f "$sdt_dir/system-top.dts" ]; then
+            echo "error: SDT is missing system-top.dts: $sdt_dir" >&2
+            exit 1
+          fi
+          domain_file="${AUDIO_DOMAIN_FILE:-}"
+          if [ -z "$domain_file" ]; then
+            while read -r layer _; do
+              candidate="$layer/conf/domainyaml/zynq-linux-only-base.yaml"
+              if [ -f "$candidate" ]; then
+                domain_file="$candidate"
+                break
+              fi
+            done < <(bitbake-layers show-layers 2>/dev/null | awk 'NF >= 2 && $1 != "layer" && $1 !~ /^=+$/ {print $2}')
+          fi
+          if [ -z "$domain_file" ] || [ ! -f "$domain_file" ]; then
+            echo "error: zynq-linux-only-base.yaml domain file not found; set the AUDIO_DOMAIN_FILE repository variable" >&2
+            exit 1
+          fi
+          gen-machine-conf --hw-description "$sdt_dir" --machine-name "$MACHINE" \
+            --add-config CONFIG_SUBSYSTEM_BOOTMODE_5=y --force parse-sdt \
+            --domain-file "$domain_file"
+          for dts in "$AUDIO_PROJECT/conf/dts/$MACHINE"/*.dts; do
+            if ! grep -q 'ethernet-phy@3' "$dts" || ! grep -q 'phy-handle' "$dts"; then
+              echo "error: generated device tree lacks GEM0 ethernet-phy@3/phy-handle: $dts" >&2
+              exit 1
+            fi
+          done
           bitbake edf-linux-disk-image
           MACHINE="$AUDIO_BOARD_MACHINE" bitbake packagegroup-boot-artifacts
 
