@@ -88,6 +88,17 @@ module audio_dsp_core (
     logic do_spec;
     logic [15:0] spec_id_cur;
 
+    // AXI-Stream input regslice model: 2-deep skid FIFO in front of the
+    // kernel. s_axis_TREADY is high whenever the skid FIFO is not full,
+    // including while the kernel FSM is idle; beats accepted there persist
+    // into the next kernel invocation (the real exported HLS core behaves
+    // this way and is what exposes wrapper valid-gating bugs).
+    logic [31:0] skid_mem [0:1];
+    logic        skid_wptr, skid_rptr;
+    logic [1:0]  skid_cnt;
+    wire         skid_push = s_axis_TVALID && s_axis_TREADY && ap_rst_n;
+    wire         skid_pop  = (cst == C_READ) && (skid_cnt != 2'd0) && ap_rst_n;
+
     // Model status (driven continuously, like the HLS core outputs)
     logic model_ready, model_learning;
     int model_progress;
@@ -112,7 +123,7 @@ module audio_dsp_core (
     assign ap_done  = (cst == C_DONE);
     assign ap_ready = (cst == C_DONE);
 
-    assign s_axis_TREADY = (cst == C_READ);
+    assign s_axis_TREADY = ap_rst_n && (skid_cnt < 2'd2);
     assign m_axis_TVALID = (cst == C_WRITE);
     assign m_axis_TDATA  = out_buf[wr_cnt];
     assign m_axis_TKEEP  = 4'hF;
@@ -135,6 +146,7 @@ module audio_dsp_core (
         if (!ap_rst_n) begin
             cst <= C_IDLE;
             rd_cnt <= 0; wr_cnt <= 0; sp_cnt <= 0;
+            skid_wptr <= 0; skid_rptr <= 0; skid_cnt <= 0;
             l_soft <= 0; l_hop <= 0; l_ctrl <= 0; l_learn <= 0; l_strength <= 0;
             l_coef0 <= 0;
             frame_idx <= 0;
@@ -142,6 +154,22 @@ module audio_dsp_core (
             model_ready <= 0; model_learning <= 0; model_progress <= 0;
             model_spec_seq <= 0; model_err <= 0; prev_learn <= 0;
         end else begin
+            // Input regslice: accepts beats whenever the skid FIFO has room,
+            // independent of the kernel FSM state. Only ap_rst_n flushes it;
+            // cfg_soft_reset is a kernel-internal reset and leaves the
+            // regslice contents untouched.
+            if (skid_push) begin
+                skid_mem[skid_wptr] <= s_axis_TDATA;
+                skid_wptr <= ~skid_wptr;
+            end
+            if (skid_pop)
+                skid_rptr <= ~skid_rptr;
+            case ({skid_push, skid_pop})
+                2'b10: skid_cnt <= skid_cnt + 2'd1;
+                2'b01: skid_cnt <= skid_cnt - 2'd1;
+                default: ;
+            endcase
+
             case (cst)
                 C_IDLE: begin
                     if (ap_start) begin
@@ -185,8 +213,8 @@ module audio_dsp_core (
                     end
                 end
                 C_READ: begin
-                    if (s_axis_TVALID && s_axis_TREADY) begin
-                        in_buf[rd_cnt] = s_axis_TDATA;
+                    if (skid_pop) begin
+                        in_buf[rd_cnt] <= skid_mem[skid_rptr];
                         if (rd_cnt == 127) begin
                             rd_cnt <= 0;
                             cst <= C_PROC;
@@ -489,11 +517,15 @@ module tb_audio_dsp_wrap;
             @(posedge clk);
             if (in_q.size() == 0 && !dut.soft_reset_req && !dut.ctrl_req &&
                 dut.core_state == 2'd0 && dut.u_core.cst == 0 &&
-                dut.in_count == 0)
+                dut.in_count == 0 && dut.u_core.skid_cnt == 0)
                 break;
             c++;
         end
-        if (c >= max_cycles) fail("timeout waiting for wrapper/core to settle");
+        if (c >= max_cycles)
+            fail($sformatf("timeout waiting for wrapper/core to settle (in_q=%0d soft=%0b ctrl=%0b cs=%0d cst=%0d in_cnt=%0d skid=%0d hopbeats=%0d m_tready=%0b)",
+                           in_q.size(), dut.soft_reset_req, dut.ctrl_req, dut.core_state,
+                           dut.u_core.cst, dut.in_count, dut.u_core.skid_cnt,
+                           dut.hop_beat_cnt, m_tready));
         wait_cycles(2);
     endtask
 
@@ -925,6 +957,9 @@ module tb_audio_dsp_wrap;
             while (dut.in_count != 8'd50 && c < 5000) begin @(posedge clk); c++; end
             check(dut.in_count == 8'd50, "partial hop frames not buffered");
         end
+        wait_cycles(20); // idle with data ready but no hop launched
+        check(dut.u_core.skid_cnt == 2'd0,
+              "core s_axis skid prefetched beats while idle (wrapper drove TVALID before launch)");
         in_q.delete(); // drop unsent frames (none expected)
         axi_write(16'h0008, 32'h00000081); // soft reset with enable=1
         // second soft reset immediately after
@@ -933,6 +968,8 @@ module tb_audio_dsp_wrap;
         wait_settled(10000);
         wait_cycles(10);
         check(dut.in_count == 8'd0, "input buffer not cleared by soft reset");
+        check(dut.u_core.skid_cnt == 2'd0,
+              "soft reset in idle state prefetched zeros into the core s_axis skid");
         expect_reg(16'h0008, 32'h00000001, "CTRL preserved (bit5 cleared) after resets");
         expect_reg(16'h0010, 32'h00002345, "STRENGTH preserved after resets");
         expect_reg(16'h0014, 32'd77,       "BLOCK preserved after resets");
@@ -963,11 +1000,14 @@ module tb_audio_dsp_wrap;
         m_tready = 1'b0;
         axi_write(16'h0008, 32'h00000001); // enable
         wait_cycles(5);
-        push_frames(4 * 128, 5000); // 4 hops; 4th hop emits output and stalls
+        push_frames(5 * 128, 5000); // 4 hops processed; hop4 stalls on output, hop5 fills FIFO
         begin
             int c = 0;
-            while (dut.u_core.cst != 4 && c < 20000) begin @(posedge clk); c++; end
+            while ((dut.u_core.cst != 4 || dut.in_count != 8'd128) && c < 20000) begin
+                @(posedge clk); c++;
+            end
             check(dut.u_core.cst == 4, "core did not reach output write state");
+            check(dut.in_count == 8'd128, "hop6 frames did not fill the input FIFO");
         end
         wait_cycles(5);
         check(m_tvalid === 1'b1, "m_axis_tvalid should be held while stalled");
@@ -987,6 +1027,70 @@ module tb_audio_dsp_wrap;
         out_seen = 0;
         push_frames(5 * 128, 6000);
         check_echo(2 * 128, 6000, "post-in-flight-reset stream");
+        axi_write(16'h0008, 32'h00000000);
+        wait_cycles(5);
+
+        // ---------------- H1. idle FIFO must not be swallowed by core ----------
+        // Fill a partial hop while the wrapper is idle; the core's s_axis
+        // regslice TREADY is high while idle, so the wrapper must keep TVALID
+        // low until the hop launches. After completing the hop and three more
+        // hops the echo must match frame-for-frame (no duplicate/shift).
+        axi_write(16'h0008, 32'h00000080); // reset + disable
+        wait_settled(5000);
+        out_q.delete(); out_last_q.delete(); out_seen = 0;
+        axi_write(16'h0008, 32'h00000001); // enable (no hop until 128 frames)
+        wait_settled(2000);
+        push_frames(100, 7000);
+        begin
+            int c = 0;
+            while (dut.in_count != 8'd100 && c < 5000) begin @(posedge clk); c++; end
+            check(dut.in_count == 8'd100, "H1: partial hop not buffered");
+        end
+        wait_cycles(40); // idle cycles with FIFO data available
+        check(dut.u_core.skid_cnt == 2'd0,
+              "H1: core skid swallowed beats while no hop call was launched");
+        check(dut.in_count == 8'd100, "H1: FIFO count changed while idle");
+        check(out_seen == 0, "H1: unexpected output while idle");
+        push_frames(28 + 3 * 128, 7100); // complete hop + 3 more hops
+        check_echo(128, 7000, "H1: idle FIFO continuity");
+        wait_settled(20000);
+        check(dut.u_core.skid_cnt == 2'd0, "H1: skid left dirty after hops");
+
+        // ---------------- H3. soft reset mid-hop (discard) --------------------
+        // Soft reset while the core is in the middle of reading a hop: wrapper
+        // feeds zero beats to finish the in-flight call (capped at 128 boundary
+        // beats), discards the would-be output, and never leaves beats in the
+        // core's s_axis skid buffer.
+        axi_write(16'h0008, 32'h00000080); // reset + disable
+        wait_settled(5000);
+        out_q.delete(); out_last_q.delete(); out_seen = 0;
+        axi_write(16'h0008, 32'h00000001);
+        wait_settled(2000);
+        push_frames(3 * 128, 8000); // build up 3 hops (no output yet)
+        wait_settled(20000);
+        check(out_seen == 0, "H3: unexpected output during build-up");
+        push_frames(128, 8384); // 4th hop would emit output hop 0
+        begin
+            int c = 0;
+            while (!(dut.u_core.cst == 2 && dut.u_core.rd_cnt >= 8 &&
+                     dut.u_core.rd_cnt < 80) && c < 5000) begin
+                @(posedge clk); c++;
+            end
+            check(dut.u_core.cst == 2 && dut.u_core.rd_cnt >= 8 && dut.u_core.rd_cnt < 80,
+                  "H3: did not catch core mid-read");
+        end
+        in_q.delete();
+        axi_write(16'h0008, 32'h00000081); // soft reset + enable, mid-hop
+        wait_settled(20000);
+        wait_cycles(10);
+        check(dut.u_core.frame_idx == 0, "H3: core state not reset after mid-hop discard");
+        check(out_seen == 0, "H3: discarded hop output leaked");
+        check(dut.u_core.skid_cnt == 2'd0, "H3: zero feed left beats in core skid");
+        // Recovery: fresh 4-hop stream must be frame-exact.
+        out_q.delete(); out_last_q.delete(); out_seen = 0;
+        push_frames(4 * 128, 9000);
+        check_echo(128, 9000, "H3: post-discard recovery");
+        wait_settled(20000);
         axi_write(16'h0008, 32'h00000000);
         wait_cycles(5);
 
