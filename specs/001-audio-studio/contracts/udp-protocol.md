@@ -41,7 +41,8 @@
 `flags`: bit0 vocal, bit1 denoise, bit2 asr（ASR 字幕开关）, bit3 asr_vocal_source（ASR 可选使用人声提取后的音频；默认 0=raw，与人声提取功能独立）, bit4 hw_accel（请求板端可编程逻辑 PL 硬件加速 DSP；默认 0=处理器处理，板端不可用/失败自动回退处理器，旧板端忽略该位；客户端总开关在“系统 → 硬件加速”页）。
 `Stage`（20 B）：`u8 enabled; u8 type; u16 reserved; f32 fc_hz; f32 q; f32 gain_db; f32 reserved2`。
 校验：version==1；flags 只允许 0..31；eq_stages ≤ 6；启用 stage 的 type 0..5；fc 20..20000 且 finite；q 0.1..20 且 finite；gain -24..24 且 finite。
-`header.seq` 为配置请求序号；PC 等对应 ACK，50 ms 重发，最多 3 次。
+`header.seq` 为配置请求序号；PC 等对应 ACK，50 ms 重发，最多 3 次（重发复用同一 `seq` 与 payload）。
+板端对相同 `(session, seq, payload)` 的 CONFIG 重发只重放首次的 ACK（同 status），不重复应用配置、不重复触发 `noise_learn`；新 `seq` 视为新请求。同一 CONFIG 携带 `noise_learn=1` 时每次新请求都会重新开始 375 帧噪声学习（一次性触发语义）。
 
 ### 3.3 ACK = 4（8 B）
 `u16 version(=1); u8 ref_type; u8 status; u32 ref_seq`。
@@ -50,7 +51,10 @@
 失败时保持旧配置；PC 根据错误码显示中文提示（0 表示成功）。
 
 ### 3.4 CONTROL = 8（4 B）
-`u8 cmd; u8 reserved[3]`：1=START，2=STOP，3=RESET_DSP。PC 连发 3 次（间隔 50 ms）；板端实现幂等，并回 ACK（`ref_type=8`，`ref_seq=header.seq`；无活动流时 STOP 也返回 0，START 总是成功并重置会话/输出序号/DSP）。
+`u8 cmd; u8 reserved[3]`：1=START，2=STOP，3=RESET_DSP。PC 连发 3 次（间隔 50 ms，每次新 `seq`）；板端实现幂等，并回 ACK（`ref_type=8`，`ref_seq=header.seq`）。
+- START：总是成功；同会话且流已活动时是幂等 no-op（不重置会话/输出序号/DSP，避免 3 次重发打断已开始的流）；新会话或流未活动时重置会话/输出序号/DSP。
+- STOP：无活动流时也返回 0，重复 STOP 为 no-op。
+- RESET_DSP：无活动流时返回 4；活动流时重置 DSP（含软复位清零已学噪声谱），此后到下一个音频块被处理前（且无新 CONFIG/会话变化）的重复 RESET_DSP 视为同一重发突发，仅回 ACK。
 
 ### 3.5 STATUS = 5（64 B，板→PC，200 ms）
 见 `data-model.md` §4。`flags` 位定义固定：bit0 pl_ready、bit1 noise_ready、bit2 noise_learning、bit3 asr_ready、bit4 stream_active、bit5 denoise_active、bit6 vocal_active、bit7 asr_active、bit8 hw_ready（板端 PL 硬件 DSP 就绪）、bit9 hw_active（当前实际由硬件 DSP 处理）。旧板端不置 bit8/9，客户端按 CPU 回退处理。
@@ -92,8 +96,8 @@ PING：`u32 client_ms`；`header.seq` 为 ping 序号。PONG：`u32 client_ms; u
 
 ## 5. 错误与重试
 
-- CONFIG：`seq` 递增；未 ACK 每 50 ms 重发最多 3 次；ACK 失败则 UI 显示错误码，保持上次生效配置。
-- CONTROL：连发 3 次；START/STOP 幂等。
+- CONFIG：`seq` 递增；未 ACK 每 50 ms 重发同一 `seq`+payload 最多 3 次，板端重放 ACK 不重复应用；ACK 失败则 UI 显示错误码，保持上次生效配置。
+- CONTROL：连发 3 次（每次新 `seq`）；START/STOP/RESET_DSP 幂等（RESET_DSP 重发突发合并为一次重置）。
 - 音频：不重传；丢失补静音并计数。
 - 状态/频谱/ASR_RESULT/PONG：不重传，下一周期覆盖。
 - PC 1 s 未收到任何 PONG/STATUS 视为板子无响应，停止发送/播放并提示。

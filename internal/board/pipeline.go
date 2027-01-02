@@ -24,6 +24,7 @@ func clampSample(v float64) int16 {
 // processed output block.
 func (s *Server) processInputBlockLocked(in []int16, now uint32) {
 	start := time.Now()
+	s.dspClean = false
 	for i := range audioBlockFrames {
 		s.blkL[i] = float64(in[2*i])
 		s.blkR[i] = float64(in[2*i+1])

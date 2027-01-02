@@ -4,6 +4,7 @@
 package board
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -79,6 +80,21 @@ type Server struct {
 	cfg             protocol.Config
 	cfgSeq          uint32
 	lastConfigError uint8
+
+	// Last answered CONFIG request (retransmission cache): the client resends
+	// the same seq/payload every 50 ms until it sees the ACK, so a duplicate
+	// must replay the same ACK status without re-applying side effects such as
+	// restarting noise learning.
+	lastCfgSeq     uint32
+	lastCfgStatus  uint8
+	lastCfgSession uint32
+	lastCfgPayload []byte
+	hasLastCfg     bool
+
+	// dspClean is true after RESET_DSP until a block is processed or the
+	// config/session changes; duplicate RESET_DSP retries (client sends the
+	// command 3 times) then become a no-op ACK.
+	dspClean bool
 
 	outputSeq uint32
 
@@ -423,23 +439,46 @@ func (s *Server) handleControlLocked(hdr protocol.Header, payload []byte, from *
 			s.sendControlAckLocked(hdr, protocol.StatusNoStream, now)
 			break
 		}
-		s.resetDSPLocked()
+		if !s.dspClean {
+			s.resetDSPLocked()
+			s.dspClean = true
+		}
 		s.sendControlAckLocked(hdr, protocol.StatusOK, now)
 	}
 	s.updateLEDsLocked()
 }
 
+// rememberConfigLocked caches the ACK for a CONFIG request so retransmissions
+// of the same request replay it instead of being applied again.
+func (s *Server) rememberConfigLocked(hdr protocol.Header, payload []byte, status uint8) {
+	if cap(s.lastCfgPayload) < len(payload) {
+		s.lastCfgPayload = make([]byte, 0, len(payload))
+	}
+	s.lastCfgPayload = append(s.lastCfgPayload[:0], payload...)
+	s.lastCfgSeq = hdr.Seq
+	s.lastCfgStatus = status
+	s.lastCfgSession = hdr.Session
+	s.hasLastCfg = true
+}
+
 func (s *Server) handleConfigLocked(hdr protocol.Header, payload []byte, now uint32) {
+	if s.hasLastCfg && hdr.Session == s.session && hdr.Session == s.lastCfgSession &&
+		hdr.Seq == s.lastCfgSeq && bytes.Equal(payload, s.lastCfgPayload) {
+		s.sendConfigAckLocked(hdr, s.lastCfgStatus, now)
+		return
+	}
 	cfg, err := protocol.DecodeConfig(payload)
 	if err != nil {
 		status := protocol.StatusCode(err)
 		s.lastConfigError = status
+		s.rememberConfigLocked(hdr, payload, status)
 		s.sendConfigAckLocked(hdr, status, now)
 		s.updateLEDsLocked()
 		return
 	}
 	reject := func(status uint8) {
 		s.lastConfigError = status
+		s.rememberConfigLocked(hdr, payload, status)
 		s.sendConfigAckLocked(hdr, status, now)
 		s.updateLEDsLocked()
 	}
@@ -489,6 +528,8 @@ func (s *Server) handleConfigLocked(hdr protocol.Header, payload []byte, now uin
 	// A successful CONFIG ACK clears attention flags per contract.
 	s.lastConfigError = 0
 	s.asrError = false
+	s.dspClean = false
+	s.rememberConfigLocked(hdr, payload, protocol.StatusOK)
 	s.sendConfigAckLocked(hdr, protocol.StatusOK, now)
 	s.updateLEDsLocked()
 }
@@ -592,6 +633,8 @@ func (s *Server) beginSessionLocked(session uint32, now uint32) {
 	s.spectrum.Reset()
 	s.procPos = 0
 	s.procCount = 0
+	s.hasLastCfg = false
+	s.dspClean = false
 	s.resetASRVocalPathLocked()
 	s.resetASRTapLocked(true)
 	s.hwActive = false
@@ -614,6 +657,8 @@ func (s *Server) stopStreamLocked(now uint32) {
 	s.streamActive = false
 	s.pending = make(map[uint32][]int16)
 	s.hasGap = false
+	s.hasLastCfg = false
+	s.dspClean = false
 	s.hwActive = false
 	s.hwSpectrumValid = false
 	s.cancelNoiseLearningLocked()
@@ -956,10 +1001,10 @@ func (s *Server) buildStatusLocked(now uint32) protocol.Status {
 func (s *Server) sendSpectrumLocked(now uint32) {
 	var mags []uint16
 	if s.hwActive && s.opt.HW != nil {
-		seq, changed, err := s.opt.HW.ReadSpectrum(s.hwSpectrum[:])
-		if err != nil {
-			s.fallbackToCPULocked("spectrum: " + err.Error())
-		} else {
+		// Spectrum is telemetry: a failed or still-changing snapshot read must
+		// not drop the audio path to CPU. Fall through to the CPU analyzer
+		// bins (kept warm by processHWBlockLocked) for this packet instead.
+		if seq, changed, err := s.opt.HW.ReadSpectrum(s.hwSpectrum[:]); err == nil {
 			if changed {
 				s.hwSpectrumSeq = seq
 				s.hwSpectrumValid = true

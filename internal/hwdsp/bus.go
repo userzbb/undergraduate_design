@@ -2,6 +2,7 @@ package hwdsp
 
 import (
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/userzbb/undergraduate_design/internal/protocol"
@@ -69,6 +70,11 @@ type Backend interface {
 // Device implements Backend over an AXI4-Lite register bus for audio_dsp, an
 // AXI DMA register bus and a coherent DMA buffer.
 type Device struct {
+	// mu serializes all register/DMA state changes. The board server already
+	// serializes calls through its own mutex; Device keeps its own so a second
+	// caller (telemetry, tests) cannot race the DMA stream.
+	mu sync.Mutex
+
 	regs Bus
 	dma  Bus
 	buf  CoherentBuffer
@@ -116,6 +122,11 @@ func NewDevice(regs, dma Bus, buf CoherentBuffer) *Device {
 
 // SetTimeout bounds the DMA done polling wait (default 20 ms).
 func (d *Device) SetTimeout(t time.Duration) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if t > 0 {
 		d.timeout = t
 	}
@@ -124,7 +135,16 @@ func (d *Device) SetTimeout(t time.Duration) {
 // Reprobe reads ID/VERSION/CAPABILITIES. A matching ID/VERSION clears a
 // previous fault so a new session can retry the hardware path.
 func (d *Device) Reprobe() bool {
-	if d == nil || d.regs == nil || d.closed {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.reprobe()
+}
+
+func (d *Device) reprobe() bool {
+	if d.regs == nil || d.closed {
 		return false
 	}
 	d.id = d.regs.Read32(RegID)
@@ -141,7 +161,16 @@ func (d *Device) Reprobe() bool {
 // Ready reports whether the ID/VERSION probe matches and the device is not
 // faulted or closed.
 func (d *Device) Ready() bool {
-	if d == nil || d.closed || d.faulted || !d.probed {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.ready()
+}
+
+func (d *Device) ready() bool {
+	if d.closed || d.faulted || !d.probed {
 		return false
 	}
 	return d.id == ExpectedID && d.version == ExpectedVersion
@@ -151,6 +180,8 @@ func (d *Device) ID() uint32 {
 	if d == nil {
 		return 0
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	return d.id
 }
 
@@ -158,6 +189,8 @@ func (d *Device) Version() uint32 {
 	if d == nil {
 		return 0
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	return d.version
 }
 
@@ -165,6 +198,8 @@ func (d *Device) Capabilities() uint32 {
 	if d == nil {
 		return 0
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	return d.caps
 }
 
@@ -181,7 +216,12 @@ func (d *Device) fault(err error) {
 // device prepends 512 zero frames to its output FIFO so every 240-frame input
 // chunk returns exactly 240 output frames with out[f] = proc(in[f-512]).
 func (d *Device) BeginSession(cfg protocol.Config) error {
-	if !d.Ready() {
+	if d == nil {
+		return ErrNotReady
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.ready() {
 		return ErrNotReady
 	}
 	if d.buf == nil || len(d.buf.Bytes()) < 4*SlotSize {
@@ -221,7 +261,12 @@ func (d *Device) BeginSession(cfg protocol.Config) error {
 // ApplyConfig writes DENOISE_STRENGTH, BLOCK_FRAMES, BIQUAD_COEF and CTRL
 // without resetting streaming state.
 func (d *Device) ApplyConfig(cfg protocol.Config) error {
-	if !d.Ready() {
+	if d == nil {
+		return ErrNotReady
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.ready() {
 		return ErrNotReady
 	}
 	if err := d.writeConfig(cfg); err != nil {
@@ -234,7 +279,12 @@ func (d *Device) ApplyConfig(cfg protocol.Config) error {
 // StartNoiseLearn sets CTRL[5]. The hardware learns 375 frames then clears
 // the bit and raises STATUS[1] (noise_ready).
 func (d *Device) StartNoiseLearn() error {
-	if !d.Ready() {
+	if d == nil {
+		return ErrNotReady
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.ready() {
 		return ErrNotReady
 	}
 	d.learning = true
@@ -245,7 +295,12 @@ func (d *Device) StartNoiseLearn() error {
 
 // Status reads STATUS and updates the internal noise-learning latch.
 func (d *Device) Status() (uint32, error) {
-	if !d.Ready() {
+	if d == nil {
+		return 0, ErrNotReady
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.ready() {
 		return 0, ErrNotReady
 	}
 	st := d.regs.Read32(RegStatus)
@@ -257,7 +312,12 @@ func (d *Device) Status() (uint32, error) {
 
 // LearnProgress returns NOISE_LEARN_PROGRESS clamped to 0..375.
 func (d *Device) LearnProgress() int {
-	if d == nil || d.regs == nil {
+	if d == nil {
+		return 0
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.regs == nil {
 		return 0
 	}
 	n := int(d.regs.Read32(RegNoiseLearnProgress))
@@ -271,9 +331,17 @@ func (d *Device) LearnProgress() int {
 }
 
 // ReadSpectrum polls SPECTRUM_SEQ and reads the 512 magnitude bins from
-// 0x3000 only when the sequence advanced.
+// 0x3000 only when the sequence advanced. The 512-word read is accepted only
+// when SPECTRUM_SEQ is unchanged before and after it (contract §6.4); a
+// snapshot swap during the read restarts it with the new sequence so a torn
+// snapshot is never returned.
 func (d *Device) ReadSpectrum(dst []uint16) (uint32, bool, error) {
-	if !d.Ready() {
+	if d == nil {
+		return 0, false, ErrNotReady
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.ready() {
 		return 0, false, ErrNotReady
 	}
 	if len(dst) != SpectrumBins {
@@ -283,16 +351,24 @@ func (d *Device) ReadSpectrum(dst []uint16) (uint32, bool, error) {
 	if d.spectrumValid && seq == d.lastSpectrumSeq {
 		return seq, false, nil
 	}
-	for i := 0; i < SpectrumBins; i++ {
-		v := d.regs.Read32(RegSpectrum + uint32(i*4))
-		if v > 0xFFFF {
-			v = 0xFFFF
+	const maxAttempts = 4
+	for range maxAttempts {
+		for i := range SpectrumBins {
+			v := d.regs.Read32(RegSpectrum + uint32(i*4))
+			if v > 0xFFFF {
+				v = 0xFFFF
+			}
+			dst[i] = uint16(v)
 		}
-		dst[i] = uint16(v)
+		after := d.regs.Read32(RegSpectrumSeq)
+		if after == seq {
+			d.lastSpectrumSeq = seq
+			d.spectrumValid = true
+			return seq, true, nil
+		}
+		seq = after
 	}
-	d.lastSpectrumSeq = seq
-	d.spectrumValid = true
-	return seq, true, nil
+	return 0, false, errors.New("hwdsp: spectrum snapshot kept changing during read")
 }
 
 // Process transfers one 240-frame input chunk and returns 240 output frames.
@@ -302,7 +378,12 @@ func (d *Device) ReadSpectrum(dst []uint16) (uint32, bool, error) {
 // are appended behind a 512-frame zero FIFO so the caller always gets 240
 // frames with the same latency as the Go STFT path.
 func (d *Device) Process(in, out []int16) error {
-	if !d.Ready() {
+	if d == nil {
+		return ErrNotReady
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.ready() {
 		return ErrNotReady
 	}
 	if !d.active {
@@ -496,7 +577,12 @@ func (d *Device) transfer(srcSlot, dstSlot int, inLen, outLen uint32) error {
 
 // Close releases the coherent buffer and register windows.
 func (d *Device) Close() error {
-	if d == nil || d.closed {
+	if d == nil {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
 		return nil
 	}
 	d.closed = true

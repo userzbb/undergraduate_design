@@ -46,6 +46,8 @@ type fakeHW struct {
 	haveSeq  bool
 	spectrum [hwdsp.SpectrumBins]uint16
 	readSpec int
+
+	spectrumErr error
 }
 
 func newFakeHW(ready bool) *fakeHW {
@@ -148,6 +150,9 @@ func (f *fakeHW) ReadSpectrum(dst []uint16) (uint32, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.readSpec++
+	if f.spectrumErr != nil {
+		return 0, false, f.spectrumErr
+	}
 	if f.haveSeq && f.seq == f.lastSeq {
 		return f.seq, false, nil
 	}
@@ -559,5 +564,116 @@ func TestHWASRVocalOnlyKeepsCPUVocalPath(t *testing.T) {
 	}
 	if !nonZero {
 		t.Fatal("CPU ASR vocal path produced only zeros with HW active")
+	}
+}
+
+func TestHWConfigRetransmitIsIdempotent(t *testing.T) {
+	hw := newFakeHW(true)
+	e := newEnv(t, func(o *Options) { o.HW = hw })
+	e.control(30, 1, protocol.CmdStart)
+	cfg := protocol.DefaultConfig()
+	cfg.HWAccel = true
+	cfg.NoiseLearn = true
+	e.config(30, 2, cfg)
+	if ack := decodeAck(t, e.lastPacket(protocol.TypeAck)); ack.Status != protocol.StatusOK || ack.RefSeq != 2 {
+		t.Fatalf("config ACK = %+v", ack)
+	}
+	_, applyOnce, learnOnce, _ := hw.snapshot()
+	if learnOnce != 1 {
+		t.Fatalf("StartNoiseLearn calls = %d, want 1", learnOnce)
+	}
+	// The client retries the identical CONFIG (same seq and payload) every
+	// 50 ms until it sees the ACK; the retries must replay the ACK and must
+	// not reapply the request (which would restart noise learning).
+	for range 2 {
+		e.resetCaptured()
+		e.config(30, 2, cfg)
+		ack := decodeAck(t, e.lastPacket(protocol.TypeAck))
+		if ack.Status != protocol.StatusOK || ack.RefSeq != 2 || ack.RefType != uint8(protocol.TypeConfig) {
+			t.Fatalf("retransmit ACK = %+v", ack)
+		}
+	}
+	_, applyAfter, learnAfter, _ := hw.snapshot()
+	if applyAfter != applyOnce || learnAfter != learnOnce {
+		t.Fatalf("retransmit reapplied config: apply %d->%d learn %d->%d",
+			applyOnce, applyAfter, learnOnce, learnAfter)
+	}
+	// A new request seq is a new CONFIG and is applied again.
+	e.config(30, 3, cfg)
+	_, _, learnNext, _ := hw.snapshot()
+	if learnNext != learnOnce+1 {
+		t.Fatalf("new CONFIG seq did not restart learning: %d -> %d", learnOnce, learnNext)
+	}
+}
+
+func TestHWResetDSPRetransmitIsIdempotent(t *testing.T) {
+	hw := newFakeHW(true)
+	e := newEnv(t, func(o *Options) { o.HW = hw })
+	e.control(31, 1, protocol.CmdStart)
+	cfg := protocol.DefaultConfig()
+	cfg.HWAccel = true
+	e.config(31, 2, cfg)
+	beginCalls := func() int {
+		hw.mu.Lock()
+		defer hw.mu.Unlock()
+		return hw.beginCalls
+	}
+	before := beginCalls()
+	// The client sends RESET_DSP three times (50 ms apart, fresh seq each).
+	for i := range 3 {
+		e.resetCaptured()
+		e.control(31, uint32(10+i), protocol.CmdResetDSP)
+		if ack := decodeAck(t, e.lastPacket(protocol.TypeAck)); ack.Status != protocol.StatusOK {
+			t.Fatalf("reset ACK %d = %+v", i, ack)
+		}
+	}
+	if got := beginCalls() - before; got != 1 {
+		t.Fatalf("BeginSession calls for one reset burst = %d, want 1", got)
+	}
+	// After an audio block the DSP state is no longer the reset state, so a
+	// later RESET_DSP resets again.
+	e.audio(31, 0, make([]int16, audioBlockSamples))
+	afterAudio := beginCalls()
+	e.control(31, 20, protocol.CmdResetDSP)
+	if ack := decodeAck(t, e.lastPacket(protocol.TypeAck)); ack.Status != protocol.StatusOK {
+		t.Fatalf("reset after audio ACK = %+v", ack)
+	}
+	if got := beginCalls() - afterAudio; got != 1 {
+		t.Fatalf("BeginSession calls after audio = %d, want 1", got)
+	}
+}
+
+func TestHWSpectrumReadErrorKeepsHardwareAudio(t *testing.T) {
+	hw := newFakeHW(true)
+	hw.spectrumErr = errors.New("spectrum snapshot kept changing during read")
+	e := newEnv(t, func(o *Options) { o.HW = hw })
+	e.control(32, 1, protocol.CmdStart)
+	cfg := protocol.DefaultConfig()
+	cfg.HWAccel = true
+	e.config(32, 2, cfg)
+	e.audio(32, 0, make([]int16, audioBlockSamples))
+	e.audio(32, 1, make([]int16, audioBlockSamples))
+	e.resetCaptured()
+	e.clock.Set(60)
+	e.srv.Tick(60)
+	if specs := e.packets(protocol.TypeSpectrum); len(specs) != 1 {
+		t.Fatalf("spectrum packets = %d, want 1", len(specs))
+	}
+	if !e.srv.hwActive {
+		t.Fatal("spectrum read error dropped hardware audio to CPU")
+	}
+	st := hwStatus(t, e)
+	if !st.HasFlag(protocol.FlagHWActive) {
+		t.Fatalf("status flags = %08b, want HWActive", st.Flags)
+	}
+	// A spectrum read failure is telemetry-only and must not fault the device:
+	// the next audio block still goes through hardware.
+	e.resetCaptured()
+	e.audio(32, 2, make([]int16, audioBlockSamples))
+	if outs := e.packets(protocol.TypeAudioBoard2PC); len(outs) != 1 {
+		t.Fatalf("audio outputs = %d, want 1", len(outs))
+	}
+	if calls, _, _, _ := hw.snapshot(); calls != 3 {
+		t.Fatalf("hardware Process calls = %d, want 3", calls)
 	}
 }

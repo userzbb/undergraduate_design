@@ -1,11 +1,12 @@
-# Hardware DSP Accelerator (`audio_dsp_top`) — Design, Fixed-Point Reference and RTL Notes
+# Hardware DSP Accelerator (`audio_dsp_top`) — Design, Fixed-Point Reference and PL Implementation Notes
 
 Spec/documentation for the FPGA audio DSP accelerator. The normative contract
 is [`specs/001-audio-studio/contracts/hw-dsp.md`](../specs/001-audio-studio/contracts/hw-dsp.md);
-this file documents the fixed-point reference implementation, RTL
-microarchitecture and resource budget, golden vectors, and the handoff
-requirements for the RTL (`hw-dsp-rtl`), software (`hw-dsp-sw`), client
-(`hw-dsp-client`) and block-design (`hw-dsp-bd`) workers.
+this file documents the fixed-point reference implementation, PL
+implementation (Vitis HLS C++ generated IP + thin wrapper) microarchitecture
+and resource budget, golden vectors, and the handoff requirements for the HLS
+(`hw-dsp-hls` / `hw-dsp-hls-ip`), software (`hw-dsp-sw`), client
+(`hw-dsp-client`) and block-design (`hw-dsp-hls-bd` / `hw-dsp-bd`) workers.
 
 Board: **AX7Z020 non-B** (AC7Z020 core, `xc7z020clg400-2`), PS FCLK_CLK0 =
 100 MHz, PL budget 53k LUT / 140 BRAM36 / 220 DSP48. See `docs/pl.md` for the
@@ -42,7 +43,7 @@ the final data plane; there are no AXI-Lite PCM data registers.
 
 Package `github.com/userzbb/undergraduate_design/tools/hwdspmodel` (stdlib only,
 plus `internal/dsp` only in a test cross-check). It is the executable
-specification for RTL: every arithmetic operation below is emulated exactly.
+specification for the PL implementation (Vitis HLS C++ core): every arithmetic operation below is emulated exactly.
 
 Files:
 
@@ -71,7 +72,7 @@ followed by the stated saturation.
 | Spectral power | unsigned 32-bit **UQ4.28** | `round((re²+im²)/2^14)`, saturate u32 |
 | Vocal mask / gains | unsigned 17-bit **UQ1.16** (1.0 = 65536) | |
 | DENOISE_STRENGTH | unsigned Q15 0..32768 | `alpha = strength/32768` |
-| Noise accumulators | unsigned 48-bit **UQ20.28** | 375 x UQ4.28 sums (RTL 48-bit) |
+| Noise accumulators | unsigned 48-bit **UQ20.28** | 375 x UQ4.28 sums (48-bit in PL implementation) |
 | OLA accumulator | signed 26-bit **Q4.21** | `sat26` |
 | Biquad data | signed 32-bit **Q8.24** (1.0 = 2^24) | `satI32` |
 | Biquad coefficients | signed 28-bit **Q5.23** (1.0 = 2^23) | stored in bits [27:0] of the 32-bit `BIQUAD_COEF` register, sign-extended |
@@ -100,7 +101,7 @@ SNR vs float; Q8.24 gives ~74 dB.
 
 ### 2.3 FFT (shared engine)
 
-Radix-2 DIT, bit-reversed input order (permutation done at load time in RTL),
+Radix-2 DIT, bit-reversed input order (permutation done at load time in the PL implementation),
 in-place. Butterfly for twiddle `(wr, wi)` in Q2.16:
 
 ```
@@ -259,10 +260,21 @@ m.WriteCtrl(hwdspmodel.CtrlEnable | hwdspmodel.CtrlVocal | hwdspmodel.CtrlDenois
 out := m.ProcessFrames(inFrames) // frames as []hwdspmodel.Frame{L,R int16}
 ```
 
-## 3. RTL design notes (`hw-dsp-rtl`)
+## 3. PL implementation notes (Vitis HLS generated IP)
 
-Target `xc7z020clg400-2`, single 100 MHz clock. All numbers below are a
-**static estimate**, not synthesis results (no Vivado run in this task).
+Implementation route: the DSP algorithm core is written in Vitis HLS C++
+(`ap_fixed` / `hls::stream` / `hls::task`), built with
+`vitis-run --mode hls` / `v++ --mode hls` (csim/csynth/export IP, reproducible
+Tcl scripts checked in), and integrated in the Vivado BD as a generated IP. A
+thin SystemVerilog wrapper may adapt the AXI4-Lite/AXI4-Stream contract
+registers and streams to the IP; the algorithm body is HLS C++, not hand-written
+algorithm RTL. `hw-dsp-hls` owns the C++ core + csim, `hw-dsp-hls-ip` owns the
+contract wrapper + HLS project/Tcl + IP export, and `hw-dsp-hls-bd` owns the BD.
+
+Target `xc7z020clg400-2`, single 100 MHz clock. All numbers below are the
+original **static estimates** for the microarchitecture/resource budget, not
+synthesis results; actual HLS csynth and Vivado implementation reports
+supersede them.
 
 ### 3.1 Timing budget
 
@@ -334,7 +346,7 @@ spectrum FFT (1024):
     use 1024x48? 514x48 = 24.7 kbit fits 512x72 not enough depth (514 > 512);
     use 1024x36? 48-bit needs 2x 1024x18/36 -> 1 BRAM36 as two 512x48 blocks
     using 2 BRAM18? Simplest: 2 x (256+1) x 48 across 2 BRAM36 or pack 48-bit
-    into 3 18-bit; budget 1-2 BRAM36). RTL can also store accumulator in
+    into 3 18-bit; budget 1-2 BRAM36). The implementation can also store accumulator in
     2 x 1024x36 (channel+bin address) = 2 BRAM36 if simpler.
   - PSD RAM 2 x 257 x 32-bit (~16.4 kbit, 1 BRAM36); pow RAM likewise (1
     BRAM36). Both are 514 x 32; use 1024 x 32 = 32.8 kbit = 1 BRAM36 each
@@ -429,21 +441,32 @@ Implementing `m_axis_asr` doubles the STFT/OLA/vocal/denoise state for a
 second context (estimated +6-8 BRAM36, +~50k cycles/hop worst case; still
 fits) and requires wiring a second AXI DMA (or shared stream routing) in BD.
 Given the cost, **v1 reference sets `CAPABILITIES[0]=0` and software keeps the
-CPU DSP for the ASR vocal source**. If RTL implements it, follow contract §10
-and set `CAPABILITIES[0]=1`. Do not implement partially.
+CPU DSP for the ASR vocal source**. If the PL implementation implements it,
+follow contract §10 and set `CAPABILITIES[0]=1`. Do not implement partially.
 
-### 3.8 Verification plan for RTL (XSim)
+### 3.8 Verification plan for HLS / Vivado
 
-- Testbench `hardware/sim/hwdsp/tb_audio_dsp.sv` (owner `hw-dsp-rtl`) reads
-  each `.vec` file (`hardware/sim/hwdsp/vectors/`), writes config registers
-  (`coefs`, `strength`, `ctrl`), streams input frames on `s_axis` (random or
-  fixed `tready` backpressure, chunking per `chunks` when present), collects
-  `m_axis` frames with random stalls, and compares the output window
+The original RTL/XSim-only plan is replaced by HLS csim/csynth gates plus
+Vivado PL verification:
+
+- HLS csim (`hw-dsp-hls`) reads each `.vec` file
+  (`hardware/sim/hwdsp/vectors/`), writes config registers (`coefs`,
+  `strength`, `ctrl`), feeds input frames with the chunking per `chunks` when
+  present, and compares the output window
   `[output_start, output_start+output_frames)` bit-exactly against `[OUTPUT]`.
-  For `spectrum.vec`, wait for `SPECTRUM_SEQ==1` then compare 512 `SPECTRUM`
+  For `spectrum.vec`, check `SPECTRUM_SEQ==1` then compare 512 `SPECTRUM`
   words against `[SPECTRUM]`. For `noise_learn_denoise.vec`, check
   `STATUS.noise_ready=1` and `NOISE_LEARN_PROGRESS=375` at the end.
-- Pass criteria: zero frame mismatches, exact spectrum bins, exact seq.
+- PL protocol verification (HLS IP + thin wrapper, in Vivado simulation where
+  needed): drive AXI4-Lite config, stream input frames on `s_axis` (random or
+  fixed `tready` backpressure, chunking per `chunks` when present), collect
+  `m_axis` frames with random stalls, and compare the output window
+  `[output_start, output_start+output_frames)` bit-exactly against `[OUTPUT]`;
+  for `spectrum.vec` wait for `SPECTRUM_SEQ==1` then compare the 512
+  `SPECTRUM` words.
+- Pass criteria: zero frame mismatches, exact spectrum bins, exact seq; HLS
+  csynth/IP export and Vivado synthesis/implementation timing gates must pass
+  (WNS ≥ 0, no unconstrained internal endpoints).
 - Additional protocol checks: AXI4-Lite unmapped read/write, WSTRB, soft
   reset clears state and preserves config, enable=0 stops tready/tvalid,
   tlast on hop boundaries, backpressure with `m_axis_tready` held low for
@@ -559,8 +582,9 @@ Gates and what was **not** run here (static spec/model scope):
 - *Static check*: contract/register/format consistency with draft and with
   `hw-dsp-bd`'s `audio_bd.tcl` addresses; `go test ./tools/hwdspmodel`; Go
   build of `internal/...`.
-- *Simulation*: **not run** (no Vivado/XSim or RTL in this task; RTL worker
-  owns `hardware/sim/hwdsp/tb_audio_dsp.sv` against these vectors).
+- *Simulation*: **not run** (no HLS toolchain or Vivado/PL simulation in this
+  task; the HLS/Vivado workers own HLS csim and PL verification against these
+  vectors).
 - *Synthesis/implementation/timing*: **not run** (no Vivado MCP session
   available in this task; resource numbers are static estimates).
 - *Board bring-up*: **not run**.
@@ -574,14 +598,16 @@ Gates and what was **not** run here (static spec/model scope):
 
 ## 8. Handoff summary
 
-- **hw-dsp-rtl**: implement `audio_dsp_top` per contract §1-§5 and §3 RTL
-  notes; bit-exact against `hardware/sim/hwdsp/vectors/*.vec`; keep top ports
-  `s_axi_*`, `s_axis_*`, `m_axis_*` (and interfaces) as in `audio_bd.tcl`;
+- **hw-dsp-hls / hw-dsp-hls-ip**: implement `audio_dsp_top` as a Vitis HLS C++
+  core + exported IP per contract §1-§5 and §3 PL implementation notes; a thin
+  SystemVerilog wrapper adapts the AXI4-Lite/AXI4-Stream contract; bit-exact
+  against `hardware/sim/hwdsp/vectors/*.vec`; keep top ports `s_axi_*`,
+  `s_axis_*`, `m_axis_*` (and interfaces) as in `audio_bd.tcl`;
   `CAPABILITIES[0]=0` unless the optional ASR tap context is fully implemented.
-- **hw-dsp-bd**: `audio_dsp_top` @ `0x40010000` (64 KB), AXI DMA @ `0x40020000`
-  (simple mode, 32-bit, no SG), `MM2S->s_axis`, `m_axis->S2MM`, PS7
-  `S_AXI_HP0`, all clocks FCLK0 100 MHz, shared reset; rebuild XSA/SDT/machine/
-  image afterwards.
+- **hw-dsp-hls-bd / hw-dsp-bd**: `audio_dsp_top` @ `0x40010000` (64 KB), AXI
+  DMA @ `0x40020000` (simple mode, 32-bit, no SG), `MM2S->s_axis`,
+  `m_axis->S2MM`, PS7 `S_AXI_HP0`, all clocks FCLK0 100 MHz, shared reset;
+  rebuild XSA/SDT/machine/image afterwards.
 - **hw-dsp-sw**: `/dev/audio_dma` + `audio-noded` hardware backend with the
   chunking/prime/flush recipe (§4), flags and fallback; protocol bits are on
   `main`. Package ownership: `internal/hwdsp` (driver: regs/bus/mmap/

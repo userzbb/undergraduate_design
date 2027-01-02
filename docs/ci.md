@@ -30,8 +30,10 @@ is recorded in `docs/build-env.md`.
 | PC local ASR service (`asr/**`) / PC subtitle UI | Yes (Go/frontend checks; ASR runs on the operator PC) | No | No |
 
 Software-only changes need only EDF BitBake. Run Vivado only when the hardware
-handoff (XSA/bitstream/SDT) changes. The PL is the simple `audio_ctrl` AXI4-Lite
-LED/version block; there is no model or bitstream ROM step. The local
+handoff (XSA/bitstream/SDT) changes. The existing hardware job covers the
+`audio_ctrl` AXI4-Lite LED/version block; the hardware-accelerated DSP engine
+`audio_dsp_top` is a Vitis HLS generated IP integrated by the HW DSP BD gate
+(see `docs/hw-dsp.md`). There is no model or bitstream ROM step. The local
 ASR service (Chinese/English) runs on the PC at `192.168.7.1:8765`; it is not
 installed in the board image and is not built by these workflows.
 
@@ -74,10 +76,11 @@ Install and verify:
    Start the runner with `GIT_CONFIG_GLOBAL` pointing at an empty file (or
    remove the `insteadOf` entry) — see `docs/build-env.md`.
 
-The hardware job requires the RTL/PC scripts owned by the other workers:
-`scripts/sim-pl.ps1` and `hardware/bd/rebuild.tcl` (rebuilds the `audio_ctrl`
-PL design, exports XSA and timing/utilization reports; `sdtgen` then produces
-the SDT).
+The hardware job requires the `audio_ctrl` RTL/PC scripts owned by the other
+workers: `scripts/sim-pl.ps1` and `hardware/bd/rebuild.tcl` (rebuilds the
+`audio_ctrl` PL design, exports XSA and timing/utilization reports; `sdtgen`
+then produces the SDT). The `audio_dsp_top` DSP engine is built/exported by the
+Vitis HLS gates and then integrated by the HW DSP BD gate.
 
 ### Image runner (Ubuntu x64)
 
