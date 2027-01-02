@@ -81,21 +81,21 @@ export interface HwAccelStatus {
 // hwAccel in the config/draft.
 export function hwAccelStatus(state: UIState | null, requested: boolean): HwAccelStatus {
   if (!state || state.mode === "local") {
-    return { tone: "neutral", label: "本地模式不适用（无板端 Zynq PL）" };
+    return { tone: "neutral", label: "本地模式不适用（无板端 PL）" };
   }
   if (!requested) {
     // A stale/partial status must not claim acceleration the user did not ask for.
     return state.haveStatus && state.statusFlags.hwReady
-      ? { tone: "neutral", label: "Zynq PL 就绪（硬件加速未启用）" }
-      : { tone: "neutral", label: "未启用（Zynq PS CPU 处理）" };
+      ? { tone: "neutral", label: "PL 就绪（硬件加速未启用）" }
+      : { tone: "neutral", label: "未启用（CPU 处理）" };
   }
   if (!state.haveStatus) {
-    return { tone: "neutral", label: "已启用，等待板端 Zynq PL" };
+    return { tone: "neutral", label: "已启用，等待板端 PL" };
   }
   const flags = state.statusFlags;
-  if (flags.hwActive) return { tone: "green", label: "Zynq PL 硬件加速中" };
-  if (flags.hwReady) return { tone: "accent", label: "已启用，等待板端 Zynq PL" };
-  return { tone: "amber", label: "CPU 回退（Zynq PS 处理器处理）" };
+  if (flags.hwActive) return { tone: "green", label: "PL 硬件加速中" };
+  if (flags.hwReady) return { tone: "accent", label: "已启用，等待板端 PL" };
+  return { tone: "amber", label: "CPU 回退（板端处理器处理）" };
 }
 
 // Whether the ASR service that this mode depends on is ready. Local mode

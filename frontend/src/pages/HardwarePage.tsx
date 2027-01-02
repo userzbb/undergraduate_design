@@ -57,11 +57,11 @@ function stageEngine(
   state: UIState,
   requested: boolean,
 ): { label: string; tone: "green" | "accent" | "amber" | "neutral" } {
-  if (state.mode === "local") return { label: "本机 ARM CPU", tone: "neutral" };
-  if (!requested) return { label: "Zynq PS CPU", tone: "neutral" };
-  if (state.haveStatus && state.statusFlags.hwActive) return { label: "Zynq PL 硬件", tone: "green" };
-  if (state.haveStatus && !state.statusFlags.hwReady) return { label: "CPU 回退（Zynq PS）", tone: "amber" };
-  return { label: "等待板端 Zynq PL", tone: "accent" };
+  if (state.mode === "local") return { label: "本机 CPU", tone: "neutral" };
+  if (!requested) return { label: "CPU", tone: "neutral" };
+  if (state.haveStatus && state.statusFlags.hwActive) return { label: "PL 硬件", tone: "green" };
+  if (state.haveStatus && !state.statusFlags.hwReady) return { label: "CPU 回退", tone: "amber" };
+  return { label: "等待板端 PL", tone: "accent" };
 }
 
 export function HardwarePage({ onNavigate }: { onNavigate?: (page: PageId) => void }) {
@@ -141,7 +141,7 @@ export function HardwarePage({ onNavigate }: { onNavigate?: (page: PageId) => vo
             />
             <Kv
               label="当前生效配置"
-              value={local ? "本机 ARM CPU" : state.config.hwAccel ? "请求 Zynq PL 加速" : "Zynq PS CPU"}
+              value={local ? "本机 CPU" : state.config.hwAccel ? "请求 PL 加速" : "CPU"}
             />
             <Kv label="当前草稿配置" value={draft.hwAccel ? "开启" : "关闭"} />
           </KvGrid>
@@ -150,20 +150,20 @@ export function HardwarePage({ onNavigate }: { onNavigate?: (page: PageId) => vo
             <div className="notice-line">
               <Icon name="info" size={14} />
               <span>
-                已启用板端硬件加速，但 Zynq PL 当前未在加速（已启用，等待板端 Zynq PL 或 CPU 回退）：板端继续由 Zynq PS 处理器执行 Go CPU DSP，不影响播放与配置。
+                已启用板端硬件加速，但 PL 当前未在加速（已启用，等待板端 PL 或 CPU 回退）：板端继续由板端处理器执行 Go CPU DSP，不影响播放与配置。
               </span>
             </div>
           )}
           {local && (
             <div className="notice-line">
               <Icon name="info" size={14} />
-              <span>本地模式不适用（无板端 Zynq PL）：可切换到“板卡模式”后再使用板端硬件加速；保存的开关偏好在本地模式下不会发送。</span>
+              <span>本地模式不适用（无板端 PL）：可切换到“板卡模式”后再使用板端硬件加速；保存的开关偏好在本地模式下不会发送。</span>
             </div>
           )}
           {!local && state.haveStatus && !flags.hwReady && !draft.hwAccel && (
             <div className="notice-line">
               <Icon name="info" size={14} />
-              <span>板端未报告 Zynq PL 硬件就绪；旧版板端程序不会上报硬件状态标志，客户端按 CPU 回退（Zynq PS 处理器处理）显示。</span>
+              <span>板端未报告 PL 硬件就绪；旧版板端程序不会上报硬件状态标志，客户端按 CPU 回退（板端处理器处理）显示。</span>
             </div>
           )}
         </div>
@@ -280,13 +280,13 @@ export function HardwarePage({ onNavigate }: { onNavigate?: (page: PageId) => vo
           <div className="notice-line">
             <Icon name="info" size={14} />
             <span>
-              回退语义：关闭总开关或 Zynq PL 硬件不可用（不存在、ID/版本不匹配、AXI DMA 数据搬运失败、溢出超时等）时，整体回退到板端 Zynq PS（ARM Cortex-A9）运行原 Go CPU DSP 实现；STATUS 标志位反映实际是否就绪与是否正在加速，客户端显示 `Zynq PL 硬件加速中` / `已启用，等待板端 Zynq PL` / `CPU 回退（Zynq PS 处理器处理）` 等状态。
+              回退语义：关闭总开关或 PL 硬件不可用（不存在、ID/版本不匹配、AXI DMA 数据搬运失败、溢出超时等）时，整体回退到板端 PS（ARM Cortex-A9）运行原 Go CPU DSP 实现；STATUS 标志位反映实际是否就绪与是否正在加速，客户端显示 `PL 硬件加速中` / `已启用，等待板端 PL` / `CPU 回退（板端处理器处理）` 等状态。
             </span>
           </div>
           <div className="notice-line">
             <Icon name="info" size={14} />
             <span>
-              本地模式不适用（无板端 Zynq PL）：不连接开发板、不驱动板载指示灯，所有处理由本机 ARM CPU 完成；开启或关闭硬件加速不改变语音识别路径或字幕行为。
+              本地模式不适用（无板端 PL）：不连接开发板、不驱动板载指示灯，所有处理由本机 CPU 完成；开启或关闭硬件加速不改变语音识别路径或字幕行为。
             </span>
           </div>
         </div>
