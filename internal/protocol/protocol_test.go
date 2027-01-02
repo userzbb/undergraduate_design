@@ -93,6 +93,7 @@ func TestConfigRoundTripAndPresets(t *testing.T) {
 			VocalEnabled:    true,
 			DenoiseEnabled:  true,
 			ASREnabled:      true,
+			ASRVocalSource:  true,
 			DenoiseStrength: 80,
 			NoiseLearn:      true,
 			Stages:          p.Stages,
@@ -109,7 +110,8 @@ func TestConfigRoundTripAndPresets(t *testing.T) {
 			t.Fatalf("preset %s DecodeConfig: %v", p.ID, err)
 		}
 		if got.VocalEnabled != cfg.VocalEnabled || got.DenoiseEnabled != cfg.DenoiseEnabled ||
-			got.ASREnabled != cfg.ASREnabled || got.DenoiseStrength != cfg.DenoiseStrength ||
+			got.ASREnabled != cfg.ASREnabled || got.ASRVocalSource != cfg.ASRVocalSource ||
+			got.DenoiseStrength != cfg.DenoiseStrength ||
 			got.NoiseLearn != cfg.NoiseLearn || len(got.Stages) != len(cfg.Stages) {
 			t.Fatalf("preset %s roundtrip mismatch: %+v vs %+v", p.ID, got, cfg)
 		}

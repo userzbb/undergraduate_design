@@ -14,10 +14,11 @@ var (
 )
 
 const (
-	FlagVocal   uint8 = 1 << 0
-	FlagDenoise uint8 = 1 << 1
-	FlagASR     uint8 = 1 << 2
-	flagMask    uint8 = FlagVocal | FlagDenoise | FlagASR
+	FlagVocal          uint8 = 1 << 0
+	FlagDenoise        uint8 = 1 << 1
+	FlagASR            uint8 = 1 << 2
+	FlagASRVocalSource uint8 = 1 << 3
+	flagMask           uint8 = FlagVocal | FlagDenoise | FlagASR | FlagASRVocalSource
 )
 
 type StageType uint8
@@ -67,6 +68,7 @@ type Config struct {
 	VocalEnabled    bool
 	DenoiseEnabled  bool
 	ASREnabled      bool
+	ASRVocalSource  bool
 	DenoiseStrength uint8
 	NoiseLearn      bool
 	Stages          []Stage
@@ -86,6 +88,9 @@ func (c Config) Flags() uint8 {
 	}
 	if c.ASREnabled {
 		f |= FlagASR
+	}
+	if c.ASRVocalSource {
+		f |= FlagASRVocalSource
 	}
 	return f
 }
@@ -162,6 +167,7 @@ func DecodeConfig(payload []byte) (Config, error) {
 	c.VocalEnabled = flags&FlagVocal != 0
 	c.DenoiseEnabled = flags&FlagDenoise != 0
 	c.ASREnabled = flags&FlagASR != 0
+	c.ASRVocalSource = flags&FlagASRVocalSource != 0
 	n := int(payload[3])
 	if n > MaxStages {
 		return Config{}, fmt.Errorf("%w: %d", ErrBadStages, n)

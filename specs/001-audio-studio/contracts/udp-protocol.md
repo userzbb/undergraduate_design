@@ -38,9 +38,9 @@
 
 ### 3.2 CONFIG = 3（128 B）
 `u16 version(=1); u8 flags; u8 eq_stages; u8 denoise_strength; u8 noise_learn; u8 reserved[2]; Stage stages[6]`（总 8 + 120 = 128）。
-`flags`: bit0 vocal, bit1 denoise, bit2 asr（ASR 字幕开关）。
+`flags`: bit0 vocal, bit1 denoise, bit2 asr（ASR 字幕开关）, bit3 asr_vocal_source（ASR 可选使用人声提取后的音频；默认 0=raw，与人声提取功能独立）。
 `Stage`（20 B）：`u8 enabled; u8 type; u16 reserved; f32 fc_hz; f32 q; f32 gain_db; f32 reserved2`。
-校验：version==1；flags 只允许 0..7；eq_stages ≤ 6；启用 stage 的 type 0..5；fc 20..20000 且 finite；q 0.1..20 且 finite；gain -24..24 且 finite。
+校验：version==1；flags 只允许 0..15；eq_stages ≤ 6；启用 stage 的 type 0..5；fc 20..20000 且 finite；q 0.1..20 且 finite；gain -24..24 且 finite。
 `header.seq` 为配置请求序号；PC 等对应 ACK，50 ms 重发，最多 3 次。
 
 ### 3.3 ACK = 4（8 B）

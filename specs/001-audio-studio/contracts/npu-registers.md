@@ -77,8 +77,9 @@ set_property IOSTANDARD LVCMOS33 [get_ports {led_n[*]}]
 ## 4. 板端 ASR 客户端（B 架构）
 
 - 板端 `audio-noded` 新增 `--asr-url`（默认空；PC 直连时例如 `http://192.168.7.1:8765`）；`--asr-language` 默认 `auto`，可选 `zh` / `en`。
-- CONFIG `flags` bit2 = `ASR_ENABLE`；启用但 `--asr-url` 空 → ACK 错误码 6（ASR service unavailable）。
-- ASR 处理：**ASR tap 取人声提取后的音频（若人声提取开启）+ 降噪后的音频（若降噪开启），位于 biquad EQ 之前**；人声提取关闭时回退到原始输入。这样板子的中置人声提取/降噪先把清唱/降噪后的音频交给 PC ASR（用户要求：过滤伴奏后把清唱音频给本地“云端”识别），EQ 不会破坏语音识别。对 ASR tap 维护环形缓冲；每 1 s 取最近 3 s 的 48 kHz 窗口（重叠 2/3；人声提取开启时为单声道，否则立体声）作为窗口，POST 到 `${asr-url}/v1/transcribe?start_ms=<窗口起点毫秒>&rate=48000&channels=<1|2>&language=<auto|zh|en>`，Body 为对应 S16LE 字节；请求超时 10 s。
+- CONFIG `flags` bit2 = `ASR_ENABLE`，bit3 = `ASR_VOCAL_SOURCE`；启用 ASR 但 `--asr-url` 空 → ACK 错误码 6（ASR service unavailable）。
+- **两个功能独立，人声提取送识别是可选（推荐开启用于歌曲）**：人声提取（`VocalEnabled`）用于播放/频谱；语音识别（`ASREnabled`）可单独开启，默认 ASR source = **原始输入**（raw），不依赖人声提取。CONFIG `flags` bit3 = `ASR_VOCAL_SOURCE`；仅当该位=1 时，ASR 使用人声提取/降噪后的音频（ASR tap；若此时 `VocalEnabled=0`，内部仍需计算人声 STFT，但不改变播放输出）。
+- ASR tap 规则：`ASR_VOCAL_SOURCE=1` 时取人声提取（若启用，或仅为 ASR 计算）+ 降噪（若启用）后的音频，位于 biquad EQ 之前；`ASR_VOCAL_SOURCE=0` 时取原始输入。对 ASR tap 维护环形缓冲；每 1 s 取最近 3 s 的 48 kHz 窗口（重叠 2/3；人声提取有效时为单声道，否则立体声）作为窗口，POST 到 `${asr-url}/v1/transcribe?start_ms=<窗口起点毫秒>&rate=48000&channels=<1|2>&language=<auto|zh|en>`，Body 为对应 S16LE 字节；请求超时 10 s。
 - ASR 服务返回 JSON（UTF-8）：`{"status":0,"text":"...","language":"zh|en|...", "window_start_ms":..., "window_end_ms":...}`；`status` 0 成功，非 0 失败（错误文本可放在 `text` 或 `error`）。
 - 板端把结果打包为 `ASR_RESULT`（UDP type 11，1024 B payload）发给 PC；`result_seq` 每次递增；`window_start_ms/window_end_ms` 为流时间；`language` 8 字节 ASCII（`zh`/`en`/`unknown`）；`status` 0=OK、1=错误/超时、2=空结果；`flags` bit0=final；`text` 为 UTF-8（最多 1000 字节，中文按 UTF-8 字节计，截断不得切断多字节字符）。
 - **中英文支持**：服务端默认自动检测中/英文（Whisper 多语言模型），也可由板端 `--asr-language zh|en` 强制；界面/协议 `language` 显示 `zh`/`en`；测试必须覆盖中文和英文样例（可用服务端 mock 或真实 Whisper tiny/small 冒烟）。
