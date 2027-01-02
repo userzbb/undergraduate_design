@@ -123,7 +123,7 @@ write to CTRL the merged 32-bit value is applied).
 | `0x0014` | BLOCK_FRAMES | RW | `240` | software DMA chunk hint, informational; writes clamp to `1..240`; not used by PL datapath |
 | `0x0018` | NOISE_LEARN_PROGRESS | RO | `0` | frames accumulated in current/last learning session, `0..375`; holds 375 after completion; frozen on abort; cleared by new learning start or soft reset |
 | `0x001C` | SPECTRUM_SEQ | RO | `0` | increments on each spectrum snapshot (mod 2^32); cleared by soft reset |
-| `0x0020..0x0097` | BIQUAD_COEF | RW | identity | 6 stages x 5 coefs; stage `s` coef `c` at `0x0020 + (s*5 + c)*4`, order `b0,b1,b2,a1,a2`; signed Q5.23 in bits `[27:0]` (sign-extended; upper 4 bits ignored). Reset: `b0=0x00080000` (1.0), all others 0 |
+| `0x0020..0x0097` | BIQUAD_COEF | RW | identity | 6 stages x 5 coefs; stage `s` coef `c` at `0x0020 + (s*5 + c)*4`, order `b0,b1,b2,a1,a2`; signed Q5.23 in bits `[27:0]` (sign-extended; upper 4 bits ignored). Reset: `b0=0x00800000` (Q5.23 1.0 = 1<<23; earlier `0x00080000` was a typo), all others 0 |
 | `0x0098` | CAPABILITIES | RO | 0 or 1 | bit0: ASR tap context (`m_axis_asr`) implemented; other bits 0 |
 | `0x009C` | reserved | RO | 0 | reads 0 |
 | `0x3000..0x37FF` | SPECTRUM | RO | 0 | 512 x 32-bit; word `k` = `{16'b0, magnitude[k]}` (unsigned 16-bit) of the last completed snapshot; double-buffered (never torn mid-snapshot); word k at `0x3000 + 4k` |

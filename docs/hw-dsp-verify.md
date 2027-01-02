@@ -375,9 +375,10 @@ unreachable denoise saturation clamps; independent rerun confirms 24,949).
    variable-bound FFT loops / `ap_int<20>(699051)` OLA gain overflow produced
    `-0.5×` outputs. Fixed (`d10f157`, then constant-trip loops `388dc5c`,
    final `5c44617`); final csim bit-exact on all 8 vectors.
-4. **D4 (doc erratum, open) — contract BIQUAD_COEF reset `b0=0x00080000` vs
+4. **D4 (doc erratum, fixed) — contract BIQUAD_COEF reset `b0=0x00080000` vs
    actual Q5.23 identity `0x00800000`**; static checker warning only (code,
-   vectors, model use `0x00800000`). Fix contract text.
+   vectors, model use `0x00800000`). Contract text corrected in
+   `specs/001-audio-studio/contracts/hw-dsp.md`.
 5. **R1 — wrapper buffer sizing vs contract design note**: 128-frame input hop
    FIFO (not 1024-frame ring) and no output FIFO; backpressure directly stalls
    the core. Independent full integration exercised a 500-cycle output stall
