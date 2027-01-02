@@ -76,11 +76,15 @@ Install and verify:
    Start the runner with `GIT_CONFIG_GLOBAL` pointing at an empty file (or
    remove the `insteadOf` entry) — see `docs/build-env.md`.
 
-The hardware job requires the `audio_ctrl` RTL/PC scripts owned by the other
-workers: `scripts/sim-pl.ps1` and `hardware/bd/rebuild.tcl` (rebuilds the
-`audio_ctrl` PL design, exports XSA and timing/utilization reports; `sdtgen`
-then produces the SDT). The `audio_dsp_top` DSP engine is built/exported by the
-Vitis HLS gates and then integrated by the HW DSP BD gate.
+The hardware job order: `scripts/sim-pl.ps1` (audio_ctrl XSim gate) →
+`hardware/rtl/hw_dsp/build_hls.ps1 -Flow all` (HLS csim + csynth + IP export
+under `build/hls/audio_dsp_core/hls/impl/ip`) → `scripts/sim-hw-dsp-wrap.ps1`
+(audio_dsp wrapper XSim protocol gate) → `hardware/bd/rebuild.tcl --bitstream`
+(integrates `audio_dsp_top` + exported HLS core, AXI DMA, exports XSA and
+timing/utilization reports) → `sdtgen` (SDT). The HLS step needs Vitis 2026.2
+HLS: set repository variable `AUDIO_VITIS` to the Vitis install dir (or put
+`v++.bat` on `PATH`); the script falls back to `F:\AMDDesignTools\2026.2\Vitis`
+when `AUDIO_VITIS` is unset.
 
 ### Image runner (Ubuntu x64)
 

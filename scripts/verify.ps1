@@ -91,13 +91,19 @@ if (Test-Path (Join-Path $frontendDir 'package.json')) {
 
 $pwshPath = (Get-Process -Id $PID).Path
 
-# 3. Optional XSim gate (scripts/sim-pl.ps1)
+# 3. Optional XSim gates (scripts/sim-pl.ps1, scripts/sim-hw-dsp-wrap.ps1)
 if ($RunSim) {
-    $simScript = Join-Path $PSScriptRoot 'sim-pl.ps1'
-    if (-not (Test-Path $simScript)) {
-        Record 'sim-pl' 'FAIL' "scripts/sim-pl.ps1 not found at $simScript"
-    } else {
-        [void](Invoke-Step 'sim-pl' { & $pwshPath -NoProfile -File $simScript })
+    $simGates = @(
+        @{ Name = 'sim-pl'; Script = 'sim-pl.ps1' },
+        @{ Name = 'sim-hw-dsp'; Script = 'sim-hw-dsp-wrap.ps1' }
+    )
+    foreach ($gate in $simGates) {
+        $simScript = Join-Path $PSScriptRoot $gate.Script
+        if (-not (Test-Path $simScript)) {
+            Record $gate.Name 'FAIL' "scripts/$($gate.Script) not found at $simScript"
+        } else {
+            [void](Invoke-Step $gate.Name { & $pwshPath -NoProfile -File $simScript })
+        }
     }
 }
 

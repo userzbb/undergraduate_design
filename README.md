@@ -40,8 +40,9 @@
 make help          # 列出全部目标
 make build         # Windows 客户端 + audio-e2e
 make verify        # Go 测试 + 前端构建
-make pl            # Vivado 建工程并综合/实现/出 bitstream+XSA
-make sim           # PL audio_ctrl XSim 门禁
+make hw-hls        # Vitis HLS core csim + csynth + 导出 IP
+make pl            # 先 hw-hls，再 Vivado 建工程并综合/实现/出 bitstream+XSA
+make sim           # PL XSim 门禁（audio_ctrl + audio_dsp wrapper 协议）
 make build-board   # 交叉编译 audio-noded（linux/arm）
 make deploy        # 开发部署 audio-noded 到板卡并重启服务
 make e2e           # 板卡 UDP 验收（结果写 artifacts/acceptance/）

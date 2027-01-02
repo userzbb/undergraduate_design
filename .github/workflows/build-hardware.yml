@@ -22,6 +22,7 @@ jobs:
     env:
       AUDIO_VIVADO_BIN: ${{ vars.AUDIO_VIVADO_BIN }}
       AUDIO_SDTGEN_BIN: ${{ vars.AUDIO_SDTGEN_BIN }}
+      AUDIO_VITIS: ${{ vars.AUDIO_VITIS }}
     steps:
       - uses: actions/checkout@v4
 
@@ -42,6 +43,30 @@ jobs:
             exit 1
           }
           pwsh -NoProfile -File scripts/sim-pl.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Vitis HLS core csim + csynth + IP export
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'hardware/rtl/hw_dsp/build_hls.ps1')) {
+            Write-Error 'hardware/rtl/hw_dsp/build_hls.ps1 not found; the HLS core gate must exist before building hardware.'
+            exit 1
+          }
+          pwsh -NoProfile -File hardware/rtl/hw_dsp/build_hls.ps1 -Flow all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path 'build/hls/audio_dsp_core/hls/impl/ip')) {
+            Write-Error 'HLS IP export missing: build/hls/audio_dsp_core/hls/impl/ip'
+            exit 1
+          }
+
+      - name: XSim audio_dsp wrapper protocol gate
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'scripts/sim-hw-dsp-wrap.ps1')) {
+            Write-Error 'scripts/sim-hw-dsp-wrap.ps1 not found; the wrapper protocol gate must exist before building hardware.'
+            exit 1
+          }
+          pwsh -NoProfile -File scripts/sim-hw-dsp-wrap.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Vivado rebuild (bitstream, XSA, reports)

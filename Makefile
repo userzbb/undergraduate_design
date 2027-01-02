@@ -24,7 +24,7 @@ DEPLOY_ARGS ?=
 E2E_ARGS ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help build build-board pl vivado sim verify verify-sim verify-board deploy e2e \
+.PHONY: help build build-board hw-hls pl vivado sim sim-hw-dsp verify verify-sim verify-board deploy e2e \
         download download-client download-hardware download-image \
         release release-client release-hardware release-image release-notes \
         clean clean-client clean-hardware clean-image clean-sim clean-pl clean-vivado \
@@ -34,8 +34,10 @@ help:
 	@echo "Build / verify (host scripts):"
 	@echo "  build              Windows client + audio-e2e (scripts/build.ps1)"
 	@echo "  build-board        cross-build audio-noded linux/arm into the layer (scripts/build-board.sh)"
-	@echo "  pl (alias vivado)  create build/vivado project + synth/impl/bitstream/XSA (hardware/bd/rebuild.tcl)"
-	@echo "  sim                XSim audio_ctrl gate (scripts/sim-pl.ps1)"
+	@echo "  hw-hls             Vitis HLS core csim + csynth + IP export (hardware/rtl/hw_dsp/build_hls.ps1 -Flow all)"
+	@echo "  pl (alias vivado)  hw-hls, then build/vivado project + synth/impl/bitstream/XSA (hardware/bd/rebuild.tcl)"
+	@echo "  sim                XSim audio_ctrl + audio_dsp wrapper protocol gates"
+	@echo "  sim-hw-dsp         XSim audio_dsp wrapper protocol gate (scripts/sim-hw-dsp-wrap.ps1)"
 	@echo "  verify             Go tests + frontend build (scripts/verify.ps1)"
 	@echo "  verify-sim         verify + XSim gate (verify.ps1 -RunSim)"
 	@echo "  verify-board       verify + board acceptance (verify.ps1 -RunBoard)"
@@ -72,13 +74,20 @@ build:
 build-board:
 	bash scripts/build-board.sh
 
-pl:
+hw-hls:
+	$(PWSH) -NoProfile -File hardware/rtl/hw_dsp/build_hls.ps1 -Flow all
+
+pl: hw-hls
 	$(VIVADO) -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream
 
 vivado: pl
 
 sim:
 	$(PWSH) -NoProfile -File scripts/sim-pl.ps1
+	$(PWSH) -NoProfile -File scripts/sim-hw-dsp-wrap.ps1
+
+sim-hw-dsp:
+	$(PWSH) -NoProfile -File scripts/sim-hw-dsp-wrap.ps1
 
 verify:
 	$(PWSH) -NoProfile -File scripts/verify.ps1
