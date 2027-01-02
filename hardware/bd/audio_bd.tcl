@@ -1,8 +1,13 @@
 # Block design for the AX7Z020 audio-pl architecture B hardware:
 #   PS7 (DDR3, UART1 MIO48/49, GEM0 MIO16-27 + MDIO MIO52/53, SD0 MIO40-45,
-#        FCLK0 = 100 MHz, M_AXI_GP0) ->
-#   AXI Interconnect -> audio_ctrl_top (AXI4-Lite @ 0x4000_0000, 64 KB)
-#   -> external 4-bit led_n port (XDC binds LED1..LED4 on Bank 35).
+#        FCLK0 = 100 MHz, M_AXI_GP0, S_AXI_HP0) ->
+#   M_AXI_GP0 -> AXI Interconnect (1 SI / 3 MI) ->
+#       audio_ctrl_top (AXI4-Lite @ 0x4000_0000, 64 KB, 4-bit led_n port)
+#       audio_dsp_top  (AXI4-Lite @ 0x4001_0000, 64 KB, HLS DSP core + wrapper)
+#       axi_dma        (AXI4-Lite @ 0x4002_0000, 64 KB, simple/direct mode)
+#   AXI DMA MM2S/S2MM masters -> SmartConnect (2 SI / 1 MI) -> PS7 S_AXI_HP0
+#   AXI DMA M_AXIS_MM2S -> audio_dsp/s_axis, audio_dsp/m_axis -> S_AXIS_S2MM
+#   No new PL external pins; XDC is unchanged (led_n[3:0] only).
 #
 # GEM0 PHY address 3 is a board strap / Linux device-tree property
 # (audio-board.dtsi: ethernet-phy@3); the Zynq-7000 PS7 has no PHY-address
@@ -171,6 +176,7 @@ proc create_root_design {} {
         CONFIG.PCW_UIPARAM_DDR_TRAIN_WRITE_LEVEL {1} \
         CONFIG.PCW_UIPARAM_DDR_USE_INTERNAL_VREF {0} \
         CONFIG.PCW_USE_M_AXI_GP0 {1} \
+        CONFIG.PCW_USE_S_AXI_HP0 {1} \
     ] $ps7
 
     # ---------------------------------------------------------------
@@ -178,11 +184,48 @@ proc create_root_design {} {
     # ---------------------------------------------------------------
     set audio_ctrl [create_bd_cell -type module -reference audio_ctrl_top audio_ctrl]
 
-    # AXI Interconnect: PS7 M_AXI_GP0 (1 SI) -> audio_ctrl s_axi (1 MI)
-    set axi_ic [create_bd_cell -type ip -vlnv xilinx.com:ip:axi_interconnect axi_ic]
-    set_property -dict [list CONFIG.NUM_MI {1} CONFIG.NUM_SI {1}] $axi_ic
+    # ---------------------------------------------------------------
+    # audio_dsp_top: thin wrapper around the Vitis HLS DSP core
+    # (hardware/rtl/hw_dsp/audio_dsp_top.sv). AXI4-Lite @ 0x4001_0000,
+    # AXI4-Stream s_axis (from DMA MM2S) and m_axis (to DMA S2MM).
+    # ---------------------------------------------------------------
+    set audio_dsp [create_bd_cell -type module -reference audio_dsp_top audio_dsp]
 
-    # Processor system reset for the 100 MHz FCLK0 domain
+    # ---------------------------------------------------------------
+    # Xilinx AXI DMA: simple (direct register) mode, no scatter-gather,
+    # 32-bit MM data and 32-bit AXI4-Stream on both MM2S and S2MM.
+    # Control/status registers via S_AXI_LITE @ 0x4002_0000.
+    # ---------------------------------------------------------------
+    set axi_dma [create_bd_cell -type ip -vlnv xilinx.com:ip:axi_dma axi_dma]
+    set_property -dict [list \
+        CONFIG.c_include_sg {0} \
+        CONFIG.c_include_mm2s {1} \
+        CONFIG.c_include_s2mm {1} \
+        CONFIG.c_m_axi_mm2s_data_width {32} \
+        CONFIG.c_m_axis_mm2s_tdata_width {32} \
+        CONFIG.c_m_axi_s2mm_data_width {32} \
+        CONFIG.c_s_axis_s2mm_tdata_width {32} \
+        CONFIG.c_addr_width {32} \
+        CONFIG.c_micro_dma {0} \
+    ] $axi_dma
+
+    # audio_dsp_top streams have no TKEEP (every 32-bit beat carries all 4
+    # bytes). Tie AXI DMA S2MM TKEEP high so no byte lane is ever masked.
+    set tkeep_const [create_bd_cell -type ip -vlnv xilinx.com:ip:xlconstant tkeep_const]
+    set_property -dict [list CONFIG.CONST_WIDTH {4} CONFIG.CONST_VAL {0xF}] $tkeep_const
+
+    # Control interconnect: PS7 M_AXI_GP0 (1 SI) -> 3 MI
+    set axi_ic [create_bd_cell -type ip -vlnv xilinx.com:ip:axi_interconnect axi_ic]
+    set_property -dict [list CONFIG.NUM_MI {3} CONFIG.NUM_SI {1}] $axi_ic
+
+    # Data interconnect: DMA M_AXI_MM2S + M_AXI_S2MM (2 SI) -> PS7 S_AXI_HP0
+    # (1 MI, 64-bit); SmartConnect converts the 32-bit DMA data path to the
+    # 64-bit HP port.
+    set data_ic [create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect data_ic]
+    set_property -dict [list CONFIG.NUM_SI {2} CONFIG.NUM_MI {1}] $data_ic
+
+    # Processor system reset for the 100 MHz FCLK0 domain (shared by
+    # audio_ctrl, audio_dsp, AXI DMA and both interconnects)
     set rst_ps7 [create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset rst_ps7]
 
     # External interfaces/ports: PS DDR + fixed IO, plus the 4 LEDs
@@ -190,19 +233,45 @@ proc create_root_design {} {
     set fixed_io [create_bd_intf_port -mode Master -vlnv xilinx.com:display_processing_system7:fixedio_rtl:1.0 FIXED_IO]
     create_bd_port -dir O -from 3 -to 0 led_n
 
-    # Interface connections
+    # Interface connections: PS7 / DDR / control plane
     connect_bd_intf_net [get_bd_intf_ports DDR] [get_bd_intf_pins ps7/DDR]
     connect_bd_intf_net [get_bd_intf_ports FIXED_IO] [get_bd_intf_pins ps7/FIXED_IO]
     connect_bd_intf_net [get_bd_intf_pins ps7/M_AXI_GP0] [get_bd_intf_pins axi_ic/S00_AXI]
     connect_bd_intf_net [get_bd_intf_pins axi_ic/M00_AXI] [get_bd_intf_pins audio_ctrl/s_axi]
+    connect_bd_intf_net [get_bd_intf_pins axi_ic/M01_AXI] [get_bd_intf_pins audio_dsp/s_axi]
+    connect_bd_intf_net [get_bd_intf_pins axi_ic/M02_AXI] [get_bd_intf_pins axi_dma/S_AXI_LITE]
 
-    # Clock: PS FCLK0 = 100 MHz feeds PS M_AXI_GP0_ACLK, interconnect and audio_ctrl
+    # Interface connections: DMA data plane -> HP0
+    connect_bd_intf_net [get_bd_intf_pins axi_dma/M_AXI_MM2S] [get_bd_intf_pins data_ic/S00_AXI]
+    connect_bd_intf_net [get_bd_intf_pins axi_dma/M_AXI_S2MM] [get_bd_intf_pins data_ic/S01_AXI]
+    connect_bd_intf_net [get_bd_intf_pins data_ic/M00_AXI] [get_bd_intf_pins ps7/S_AXI_HP0]
+
+    # Interface connections: AXI4-Stream loop through the DSP
+    if {[llength [get_bd_intf_pins -quiet audio_dsp/s_axis]] != 1} {
+        error "audio_dsp_top is missing AXI4-Stream slave interface s_axis"
+    }
+    if {[llength [get_bd_intf_pins -quiet audio_dsp/m_axis]] != 1} {
+        error "audio_dsp_top is missing AXI4-Stream master interface m_axis"
+    }
+    connect_bd_intf_net [get_bd_intf_pins axi_dma/M_AXIS_MM2S] [get_bd_intf_pins audio_dsp/s_axis]
+    connect_bd_intf_net [get_bd_intf_pins audio_dsp/m_axis] [get_bd_intf_pins axi_dma/S_AXIS_S2MM]
+    connect_bd_net [get_bd_pins tkeep_const/dout] [get_bd_pins axi_dma/s_axis_s2mm_tkeep]
+
+    # Clock: PS FCLK0 = 100 MHz feeds every AXI/AXIS/DMA/control port and reset
     connect_bd_net [get_bd_pins ps7/FCLK_CLK0] \
         [get_bd_pins ps7/M_AXI_GP0_ACLK] \
+        [get_bd_pins ps7/S_AXI_HP0_ACLK] \
         [get_bd_pins axi_ic/ACLK] \
         [get_bd_pins axi_ic/S00_ACLK] \
         [get_bd_pins axi_ic/M00_ACLK] \
+        [get_bd_pins axi_ic/M01_ACLK] \
+        [get_bd_pins axi_ic/M02_ACLK] \
+        [get_bd_pins data_ic/aclk] \
+        [get_bd_pins axi_dma/s_axi_lite_aclk] \
+        [get_bd_pins axi_dma/m_axi_mm2s_aclk] \
+        [get_bd_pins axi_dma/m_axi_s2mm_aclk] \
         [get_bd_pins audio_ctrl/s_axi_aclk] \
+        [get_bd_pins audio_dsp/s_axi_aclk] \
         [get_bd_pins rst_ps7/slowest_sync_clk]
 
     # Reset: PS FCLK_RESET0_N -> proc_sys_reset -> active-low peripheral reset
@@ -211,12 +280,24 @@ proc create_root_design {} {
         [get_bd_pins axi_ic/ARESETN] \
         [get_bd_pins axi_ic/S00_ARESETN] \
         [get_bd_pins axi_ic/M00_ARESETN] \
-        [get_bd_pins audio_ctrl/s_axi_aresetn]
+        [get_bd_pins axi_ic/M01_ARESETN] \
+        [get_bd_pins axi_ic/M02_ARESETN] \
+        [get_bd_pins data_ic/aresetn] \
+        [get_bd_pins axi_dma/axi_resetn] \
+        [get_bd_pins audio_ctrl/s_axi_aresetn] \
+        [get_bd_pins audio_dsp/s_axi_aresetn]
 
     # LED output (bound to Bank 35 pins by hardware/constraints/audio_ctrl.xdc)
     connect_bd_net [get_bd_ports led_n] [get_bd_pins audio_ctrl/led_n]
 
-    # Address map: audio_ctrl AXI4-Lite slave at 0x4000_0000, 64 KB
+    # ---------------------------------------------------------------
+    # Address map (all control slaves 64 KB on PS7 M_AXI_GP0, no overlap):
+    #   0x4000_0000 audio_ctrl/s_axi
+    #   0x4001_0000 audio_dsp/s_axi
+    #   0x4002_0000 axi_dma/S_AXI_LITE
+    # DMA M_AXI_MM2S / M_AXI_S2MM address spaces see PS DDR via S_AXI_HP0.
+    # ---------------------------------------------------------------
+    set ps7_data [get_bd_addr_spaces ps7/Data]
     set led_seg [get_bd_addr_segs -quiet audio_ctrl/s_axi/reg0]
     if {[llength $led_seg] != 1} {
         set led_seg [get_bd_addr_segs -quiet audio_ctrl/s_axi/Reg]
@@ -225,7 +306,32 @@ proc create_root_design {} {
         error "Could not find AXI address segment for audio_ctrl/s_axi"
     }
     assign_bd_address -offset 0x40000000 -range 0x00010000 \
-        -target_address_space [get_bd_addr_spaces ps7/Data] $led_seg -force
+        -target_address_space $ps7_data $led_seg -force
+
+    set dsp_seg [get_bd_addr_segs -quiet audio_dsp/s_axi/reg0]
+    if {[llength $dsp_seg] != 1} {
+        set dsp_seg [get_bd_addr_segs -quiet audio_dsp/s_axi/Reg]
+    }
+    if {[llength $dsp_seg] != 1} {
+        error "Could not find AXI address segment for audio_dsp/s_axi"
+    }
+    assign_bd_address -offset 0x40010000 -range 0x00010000 \
+        -target_address_space $ps7_data $dsp_seg -force
+
+    set dma_seg [get_bd_addr_segs -quiet axi_dma/S_AXI_LITE/Reg]
+    if {[llength $dma_seg] != 1} {
+        error "Could not find AXI address segment for axi_dma/S_AXI_LITE"
+    }
+    assign_bd_address -offset 0x40020000 -range 0x00010000 \
+        -target_address_space $ps7_data $dma_seg -force
+
+    # DMA masters reach PS DDR through S_AXI_HP0 (64-bit HP0, 32-bit DMA).
+    set hp0_ddr [get_bd_addr_segs -quiet ps7/S_AXI_HP0/HP0_DDR_LOWOCM]
+    if {[llength $hp0_ddr] != 1} {
+        error "Could not find PS7 S_AXI_HP0 DDR segment"
+    }
+    assign_bd_address -target_address_space [get_bd_addr_spaces axi_dma/Data_MM2S] $hp0_ddr -force
+    assign_bd_address -target_address_space [get_bd_addr_spaces axi_dma/Data_S2MM] $hp0_ddr -force
 
     validate_bd_design
     regenerate_bd_layout
