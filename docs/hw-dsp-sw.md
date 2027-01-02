@@ -9,9 +9,10 @@ remains the default/fallback.
 
 > Scope: this document covers the Linux kernel module, Yocto recipe, Go
 > backend (`internal/hwdsp`), daemon wiring (`internal/board`,
-> `cmd/audio-noded`) and protocol flags. RTL, BD integration, fixed-point
-> reference model and golden vectors are owned by `hw-dsp-spec` / `hw-dsp-rtl`
-> / `hw-dsp-bd`.
+> `cmd/audio-noded`) and protocol flags. PL implementation (Vitis HLS C++
+> core + generated IP + thin wrapper), BD integration, fixed-point reference
+> model and golden vectors are owned by `hw-dsp-spec` / `hw-dsp-hls` /
+> `hw-dsp-hls-ip` / `hw-dsp-hls-bd`.
 
 ## 1. Protocol
 
@@ -246,11 +247,11 @@ gofmt -l .
 
 1. **AXI DMA stream semantics**: the daemon follows the `hw-dsp-spec` model
    (`OutputFramesAvailable`, 128-frame hop releases starting at 512 input
-   frames, 375-frame noise learn). It assumes the RTL core accepts input
-   chunks while buffering/releasing output hops with the same accounting, and
-   that `STATUS[3]` sticky overflow is set on any stream error. If the RTL
-   emits at different granularity, adjust `OutputFramesAvailable` in
-   `internal/hwdsp/regs.go` and verify on hardware.
+   frames, 375-frame noise learn). It assumes the PL implementation (HLS IP)
+   accepts input chunks while buffering/releasing output hops with the same
+   accounting, and that `STATUS[3]` sticky overflow is set on any stream error.
+   If the PL implementation emits at different granularity, adjust
+   `OutputFramesAvailable` in `internal/hwdsp/regs.go` and verify on hardware.
 2. **Connectivity**: `/dev/mem` mapping of `0x40010000` and `0x40020000` and
    `S_AXI_HP0` DMA to DDR (32-bit address space, `dma_alloc_coherent`
    physical address < 4 GB).
@@ -259,7 +260,8 @@ gofmt -l .
    for Zynq-7000 `dma_alloc_coherent`).
 4. **Fixed-point Q format** of `BIQUAD_COEF` (Q5.23, 28-bit payload
    sign-extended, `1.0 = 1<<23`) and `DENOISE_STRENGTH` (Q15) matches the
-   current `hw-dsp-spec` model; re-check if the spec/RTL changes them.
+   current `hw-dsp-spec` model; re-check if the spec/PL implementation changes
+   them.
 5. **DMA timing**: 20 ms done timeout per 240-frame (5 ms audio) chunk; TX/RX
    underrun/overflow is expected to be reported through `STATUS[3]` sticky
    (triggers fallback).

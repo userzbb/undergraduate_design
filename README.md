@@ -179,7 +179,7 @@ internal/audio/            ffmpeg/WAV/MP3 解码、winmm 播放
 internal/client/           客户端 UDP/缓冲/状态
 internal/pl/               audio_ctrl AXI-Lite `/dev/mem` 访问
 asr/                       PC 本地 ASR 服务（Python/uv）
-hardware/                  audio_ctrl RTL、XDC、Vivado BD、仿真
+hardware/                  audio_ctrl RTL、HLS DSP 源/IP 工程与脚本、XDC、Vivado BD、仿真
 linux/image/meta-audio/    新 Yocto layer（audio-noded、systemd、网络、SSH 公钥）
 scripts/                   build/deploy/verify/sim 脚本
 docs/                      构建环境、CI、板卡、PL 文档
