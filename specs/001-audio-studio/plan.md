@@ -1,148 +1,74 @@
-# Implementation Plan: Zynq Audio Studio (`001-audio-studio`)
+# Implementation Plan: Zynq Audio Studio
 
-**Branch**: `001-audio-studio` (worktree branch `userzbb/audio-link`, orphan) | **Date**: 2027-01-02 | **Spec**: [spec.md](./spec.md)
-
-**Input**: Feature specification from `/specs/001-audio-studio/spec.md`
+**Branch**: `userzbb/audio-link` / Spec Kit feature `001-audio-studio`  
+**Status**: software/PL implemented; board image build + real-board verification pending
 
 ## Summary
 
-> **2027-01-02 架构修订 B（覆盖下方旧 KWS/NPU 设计）**：PC 本地运行 ASR 服务（支持中文/英文），板端调用 HTTP API 并通过 UDP `ASR_RESULT`（type 11）把字幕回传客户端；客户端增加字幕页与 ffmpeg 多格式解码。PL 仅保留 `audio_ctrl`（VERSION/LEDS/ID）驱动 4 LED；ML/KWS/PL NPU 训练与 RTL 任务取消（tasks Phase 9 替代）。详见 `contracts/npu-registers.md`（已修订为 PL/ASR 契约）和 `research.md` D12。
-
-在全新 orphan 分支上从零构建一个实时音频处理系统：Windows 11 的 Go + Wails 客户端 `audio-link.exe` 选择 WAV/MP3，按 5 ms 块经 UDP 把 48 kHz 立体声 PCM 发给 Zynq AX7Z020 板子；板端 Go 守护进程 `audio-noded` 执行 biquad EQ、立体声中置人声提取、平稳谱减降噪、1024 点 FFT 频谱，以及 16 kHz VAD/log-mel 特征；KWS CNN（10 关键词 + unknown，int8）由 PL 自研 NPU 通过 AXI4-Lite `/dev/mem` 推理；客户端实时播放回传音频并显示频谱/关键词/状态。最终交付新 Vivado 工程、新 Xilinx XSA、SDT/机器配置/Yocto layer、`.wic.xz` + `BOOT.BIN`、CI/Release。
-
-核心取舍：**PS Go 负责 48 kHz DSP 与流控，PL 只实现计算量最大的 KWS CNN NPU**。Cortex-A9 对 48 kHz 滤波/STFT 余量充足；把滤波器搬进 PL 需要额外 DMA/时序/驱动复杂度而没有显著收益。M1/M2 可把 `audio-noded` SCP 到现有 Linux 临时验证；M3/M4 必须用新项目生成的 `BOOT.BIN` + `.wic.xz` 验收。
+Zynq-7000（AX7Z020 非 B）+ AMD EDF 的实时音频系统：Windows 客户端（Go/Wails v2 + React/Vite/TypeScript）选择音频文件，经 UDP `ZAS1` 发给板端 `audio-noded` 做 biquad/EQ、人声提取、降噪、频谱并通过 UDP 回传播放；同一客户端支持无板子的“本地模式”，复用 Go DSP 并直接调用 PC 本地 ASR 服务。ASR 服务（FastAPI + faster-whisper，GPU `large-v3`）在 PC 上运行，支持中文/英文、模型切换、10 s/2 s 窗口；客户端可配置 `asrDir` 一键启动/停止。PL 仅保留 `audio_ctrl`（AXI4-Lite LED/ID/VERSION）。CI 使用托管 runner 构建客户端 exe/NSIS，自托管 runner 构建 Vivado 与 EDF 镜像。
 
 ## Technical Context
 
-**Language/Version**: Go ≥ 1.24（当前 1.26.4），Wails v2（WebView2），前端原生 HTML/CSS/JS + Canvas（Vite 仅构建）；Python 3.11+ 配 `uv` 用于 KWS 训练/导出；SystemVerilog (Vivado 2026.2)；Yocto/BitBake (AMD EDF 2026.2)
-
-**Primary Dependencies**: Go stdlib、`github.com/wailsapp/wails/v2`、`github.com/hajimehoshi/go-mp3`、`golang.org/x/sys`（Windows winmm / Linux mmap）；Python `torch`、`torchaudio`、`numpy`（仅训练/导出，不打包进板子）；Vivado 2026.2、SDTGen、AMD EDF Yocto
-
-**Storage**: PC 端解码音频到内存；板端无持久化数据库；模型权重/参数编译进 bitstream ROM；噪声谱在板端内存中保存 1 s；产物/模型文件在仓库（权重 14 KB）
-
-**Testing**: `go test ./...`（协议黄金字节、DSP、流控、KWS Go 参考）；`npm run build` + Wails 构建；`ml/verify_model.py`（数据集测试集、量化一致性）；Vivado XSim 3 组向量逐字比对；`cmd/audio-e2e` + `scripts/e2e-board.ps1` 上板验收
-
-**Target Platform**: Windows 11 x64（客户端）；Zynq AX7Z020 非 B 版（`xc7z020clg400-2`，Cortex-A9 Linux + PL 100 MHz）板子
-
-**Project Type**: 桌面客户端 + 嵌入式 Linux 守护进程 + PL NPU + 板级镜像（多组件单仓库，Go monorepo + `hardware/` + `linux/image/`）
-
-**Performance Goals**: 音频流 48 kHz/立体声/5 ms 块持续无欠载；板端单块处理平均 <3 ms、最大 <10 ms；PL KWS 推理 ≤20 ms；KWS 结果 <300 ms 出现；总估计延迟 ≤80 ms；10 分钟稳定
-
-**Constraints**: UDP `ZAS1`、固定采样格式、无 TCP 音频、 除 `led_n[3:0]` 外无 PL 外部引脚/DMA/中断；AXI4-Lite `0x4000_0000` 64 KB；`LEDS` 寄存器（0x000C）控制 4 个低电平点亮 LED（J14/K14/J18/H18，Bank35 LVCMOS33）；PL 资源 LUT ≤45k、FF ≤90k、BRAM ≤100/140、DSP ≤40/220；WNS ≥0；镜像需 `BOOT.BIN` 大写放 FAT 根；PHY 地址 3；`pl_ready`/`kws_ready` 状态必须如实上报
-
-**Scale/Scope**: 1 个 Windows 客户端 + 1 个板端守护进程 + 1 个 NPU RTL 核 + 1 个新板级镜像/CI；UI 6 个页面；协议 10 种包；模型 14.3 KB 权重/2.35M MAC
+- **Board**: AX7Z020 非 B（xc7z020clg400-2），1 GB DDR3，GEM0 PHY KSZ9031 地址 3（实测），LED1..4=J14/K14/J18/H18（Bank35，低有效），SD 启动 SW1=OFF/OFF，`BOOT.BIN` 大写；板 IP 192.168.7.2/24、PC 直连 192.168.7.1/24。
+- **PL**: `audio_ctrl` AXI4-Lite @0x40000000（ID 0x41554449、VERSION 0x00010000、LEDS 0x000C），Vivado 2026.2 + XSim。
+- **Board software**: Go `audio-noded`（UDP ZAS1、DSP、ASR HTTP 客户端、`/dev/mem` `audio_ctrl`、LED、systemd）。
+- **PC client**: Wails v2 + React 19 + Vite 8 + TypeScript 7；ffmpeg 解码多格式；winmm 播放；Go DSP 本地模式；`settings.json` + localStorage 持久化；Magpie 风格 UI。
+- **ASR service**: Python 3.11+ / uv / FastAPI / faster-whisper / numpy；CUDA 12 + cuDNN 9（`gpu` extra 的 nvidia wheels + `cuda_runtime.py`）；默认 `large-v3` float16 beam5；`/health` 与 `/v1/transcribe`。
+- **CI**: `ci.yml`（GitHub 托管 Ubuntu/Windows：go vet/test、frontend build、ASR pytest、wails build -nsis、artifact）；`release-client.yml`（tag `v*`/dispatch → GitHub Release exe+安装包+SHA256SUMS）；`build-hardware.yml`/`build-image.yml`（自托管，手动，仓库变量配置，不写死路径/ID）。
+- **No KWS/NPU**: 已按用户选择架构 B 移除；旧 KWS/模型/RTL NPU 不在主线。
 
 ## Constitution Check
 
-*GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
-
-- **Scope Honesty**: spec/plan/UI 明确 KWS 非 ASR、人声提取非 AI 分离、降噪非 AI；无虚假能力声明。PASS
-- **Evidence-First Gates**: 每阶段有可执行测试/证据路径（`go test`、`verify_model.py`、XSim、Vivado timing、`e2e-board.ps1`、`artifacts/acceptance/*.json`）。PASS
-- **Protocol Compatibility**: `contracts/udp-protocol.md` 固定包头/载荷/错误码/标签；黄金字节测试；无静默降级。PASS
-- **Hardware/Efficient Boundary**: 48 kHz DSP 留在 PS Go；PL 只放 KWS NPU + 4 LED 状态输出，AXI4-Lite 无 DMA/中断；有性能测量门禁。PASS
-- **Bit-Exact Model / Reproducible Factory**: 模型文件/测试向量/生成 SV 提交；XSim 与 Go/Python 逐字一致；新 XSA→SDT→机器→layer→image/boot 流程。PASS
-- **LED 状态**：4 个 PL Bank35 LED 低有效，`LEDS` 寄存器（0x000C）+ 16 组合映射在 `contracts/npu-registers.md` 2.1 固定；RTL/板端/验收均覆盖。PASS
-- **Fresh Project Isolation**: orphan 分支 `audio-link`，无旧项目源码/spec/驱动/Vivado；旧 main 保留归档。PASS
-
-无违规项，Complexity Tracking 无需填。
+- 证据优先：测试/仿真/实板分开；未运行不声称通过。
+- 不写死路径/ID：机器路径、runner 标签、`asrDir`、下载 run ID 均参数化/动态获取。
+- 公开仓库只提交公钥，不提交私钥/密码/模型权重。
+- 板级事实以 `ax7z020` skill 为准。
 
 ## Project Structure
 
-### Documentation (this feature)
-
 ```text
-specs/001-audio-studio/
-├── spec.md
-├── plan.md                 # this file
-├── research.md             # Phase 0 decisions
-├── data-model.md           # Phase 1 entities/wire structs
-├── quickstart.md           # build/test/deploy commands
-├── contracts/
-│   ├── udp-protocol.md
-│   └── npu-registers.md
-├── tasks.md                # /speckit.tasks output
-└── checklists/requirements.md
+cmd/audio-link/        Wails 客户端入口 + settings + ASR service manager
+cmd/audio-noded/       板端守护进程（Linux/ARM）
+cmd/audio-e2e/         上板/回环验收 CLI
+frontend/              React + Vite + TS + Wails 前端（tokens/组件/页面/预览后端）
+internal/protocol/     ZAS1 头/包/配置/状态/频谱/ASR_RESULT/校验/测试
+internal/board/        板端 UDP 服务、重排、ASR 窗口（10 s/2 s）、配置、LED
+internal/dsp/          biquad、FFT、STFT、人声提取、降噪、音量/统计
+internal/asr/          Go ASR HTTP 客户端（30 s 超时）
+internal/client/       板卡模式 PC 引擎/抖动缓冲/事件
+internal/local/        PC 本地模式引擎（复用 DSP，10 s/2 s ASR，文本合并）
+internal/audio/        WAV/MP3/ffmpeg 解码、重采样、winmm
+asr/                   PC 本地 ASR 服务（FastAPI/faster-whisper/uv/pytest）
+hardware/              audio_ctrl RTL、XDC、Vivado BD/Tcl、XSim testbench
+linux/image/meta-audio/ Yocto layer（audio-noded recipe/systemd/network/SSH/DTS）
+scripts/               build-board(.sh/.ps1)、deploy-board、verify、sim-pl、e2e-board
+docs/                  ci.md、board-setup.md、pl.md、协议/使用说明
+specs/001-audio-studio/ 当前 Spec Kit 产物（本目录）
 ```
 
-### Source Code (repository root)
+## Contracts
 
-```text
-cmd/
-  audio-link/            # Wails main/app entry, Go bindings to frontend
-  audio-noded/           # board daemon entry
-  audio-e2e/             # headless stream test (send WAV, receive WAV, JSON)
-internal/
-  protocol/              # ZAS1 headers/payloads/config/status/spectrum/kws encoding
-  audio/                 # WAV/MP3 decode, resampler, PCM, winmm player
-  dsp/                   # biquad, FFT, STFT, vocal mask, spectral subtraction, log-mel, VAD, 16k downsample
-  kws/                   # model loader, int8 Go reference inference
-  npu/                   # NPU interface, linux/arm /dev/mem mmap, mock
-  stream/                # PC client state machine, board UDP server, jitter/reorder buffers
-  config/                # config validation and presets
-frontend/                # Wails frontend: index.html, src/*.js, style.css, Canvas pages
-models/kws/              # model.json, weights.mem, bias.mem, accuracy.json, labels.txt, test_vectors/
-ml/                      # download_dataset.py, train_kws.py, export_npu.py, verify_model.py, pyproject.toml
-hardware/
-  rtl/npu/               # audio_npu_top.sv, conv_layer.sv, pool_layer.sv, requant.sv, gap_fc.sv, npu_params_pkg.sv
-  sim/                   # tb_audio_npu.sv, mem files
-  bd/rebuild.tcl         # Vivado 2026.2 rebuild entry
-linux/image/meta-audio/  # Yocto layer: recipes-apps/audio-noded, systemd, network, authorized_keys, dtsi
-scripts/                 # build.ps1, build-board.sh, deploy-board.ps1, verify.ps1, e2e-board.ps1
-.github/workflows/       # ci.yml, build-hardware.yml, build-image.yml
-docs/                    # architecture.md, protocol.md, dsp.md, npu.md, board-setup.md, acceptance.md, ci.md
-artifacts/               # acceptance summaries (large raw files ignored)
-```
+- `contracts/udp-protocol.md`：ZAS1 包头 32 B、AUDIO/CONFIG/ACK/STATUS/SPECTRUM/ASR_RESULT(1024 B)/CONTROL/PING/PONG。
+- `contracts/npu-registers.md`：文件名保留，内容是 PL `audio_ctrl` 寄存器与 4-LED 状态表（无 NPU）。
+- `data-model.md`、`research.md`、`quickstart.md`、`tasks.md`。
 
-**Structure Decision**: 单一 Go module（`github.com/userzbb/undergraduate_design`）包含三个可执行文件与共享 internal 包；硬件与 Linux 镜像作为同仓库一等目录，便于 Spec Kit 任务与 CI 一起版本化。`cmd/audio-link` 仅在 Windows 编译，`internal/audio/player_windows.go` 用 build tag，CI 在 Linux 只跑不依赖 Windows API 的测试；`internal/npu/devmem_linux_arm.go` 用 build tag，非 ARM 测试使用 mock。
+## Phases & Status
 
-## Complexity Tracking
+| Phase | Scope | Status |
+|---|---|---|
+| 0 | 新 orphan 分支、Spec Kit、spec/plan/contracts/tasks | Done |
+| 1 | ZAS1 协议、Config/Presets/ASR_RESULT/ACK/Status 测试 | Done |
+| 2 | 板端 `audio-noded`：DSP/人声/降噪/频谱/ASR 10 s/2 s/LED/`/dev/mem` | Done（70+ 测试；窗口 10 s/2 s 合并 `71441f5`） |
+| 3 | `asr/` 服务（zh/en、GPU large-v3、模型可选、84 pytest） | Done（`5a7adb1`；GPU 实测通过） |
+| 4 | PC 客户端：React+TS Magpie UI、本地/板卡模式、ASR 管理/不可用解耦、持久化、173 测试 | Done（`e5e4eee`）；模型切换/10 s 本地窗口/文本合并 follow-up 进行中 |
+| 5 | PL `audio_ctrl`：RTL/XDC/BD/XSA + XSim | Done（`135772e`；WNS +4.283 ns, WHS +0.098 ns） |
+| 6 | 托管 CI exe+NSIS、ASR pytest、release-client | Done（CI 绿 `53287306710`；客户端 artifact 已下载；tag 发布未执行） |
+| 7 | 新 `.wic.xz` + `BOOT.BIN` 构建、烧卡、上板与 LED/UDP/ASR/音质验收 | **Pending** |
+| 8 | 真实歌曲歌词准确率/延迟/长稳证据、旧 main 归档切换 | **Pending** |
 
-No violations.
+## Open Work
 
-## 实施阶段（与 Spec Kit tasks.md 对应）
-
-### Phase 0 — 研究与决策（`research.md`）
-
-- 选定 Wails v2 + 原生前端；winmm 播放不引入 CGo；Go 解码 WAV/MP3；UDP `ZAS1`；PS Go DSP + PL KWS NPU；int8 对称量化 + 8 MAC lane；`/dev/mem` 访问；新 Yocto layer 预构建 `audio-noded` 静态二进制。
-- 所有决定记录理由与被否决的简单替代方案。
-
-### Phase 1 — 设计与契约
-
-- `data-model.md` 定义协议结构体、配置、状态、频谱、KWS、模型/层、板级产物。
-- `contracts/udp-protocol.md` 定义所有包偏移/长度/错误码/标签/预设。
-- `contracts/npu-registers.md` 定义寄存器、形状、权重布局、量化公式、资源/延迟预算。
-- `quickstart.md` 给出构建/测试/回环/板端部署/验收命令。
-- 门禁：黄金字节测试、契约与 model shape 一致性检查。
-
-### Phase 2 — M0 Setup/Foundational（本阶段先完成）
-
-- orphan 分支与 Spec Kit 产物；`.gitignore`；`go.mod`；`README.md`；`internal/protocol` 完整实现 + 单元测试（黄金字节、边界、配置校验、预设）。
-- 退出：`go test ./internal/protocol` 通过；Spec Kit 门禁产物存在；无旧项目文件。
-
-### Phase 3 — US1 实时流 + 滤波/EQ（P1 MVP）
-
-- PC：WAV/MP3 解码、48k 重采样、5 ms 分块、UDP 客户端/抖动缓冲、winmm 播放、Wails 页面骨架（连接/播放、滤波/EQ）。
-- 板子：UDP 服务、重排缓冲、biquad 链、状态/ACK；可 SCP 到现有板子。
-- 测试：loopback + 板上 30 s 流；低通/高通/PEQ 定量测试。
-- 退出：M1 验收表通过。
-
-### Phase 4 — US2 人声提取/降噪/频谱（P2）
-
-- 板端 512 点 STFT 基础设施、人声掩蔽、谱减学习、1024 点频谱；PC 三个页面与实时 Canvas。
-- 测试：合成人声/侧向、噪声+音调 SNR、1 kHz 频谱 bin。
-- 退出：M1/M2 软件验收通过。
-
-### Phase 5 — US3 KWS + PL NPU（P3）
-
-- `ml/` 训练/量化/导出、Go KWS 参考、VAD/log-mel 重采样、KWS 页面（软件模式先行）。
-- RTL NPU + XSim 3 组向量 + `hardware/bd/rebuild.tcl` + timing/资源报告；`/dev/mem` 接入。
-- 退出：accuracy ≥85%；RTL 逐字一致；新镜像板上 `pl_ready=1` 且 PL logits 与 Go 参考一致。
-
-### Phase 6 — US4 新镜像 + CI/Release（P3）
-
-- 新 SDT/机器配置/`meta-audio` layer（`audio-noded.service`、静态 IP、SSH 公钥、PHY 3）；`.wic.xz` + `BOOT.BIN`；托管 CI + 自托管 hardware/image workflows；发布产物与哈希；文档。
-- 退出：M3/M4 全部验收，`scripts/e2e-board.ps1` 全通过；CI 绿；可烧录新镜像。
-
-### Phase 7 — Polish / 跨故事
-
-- 10 分钟长稳、延迟测量、错误路径、文档审查、`/speckit.converge` 追溯；不把生成物/旧项目文件带入分支。
+1. `audio-pc` follow-up：ASR 模型切换（`large-v3` 默认；`large-v3-turbo/medium/small/base/tiny`）、本地 10 s/2 s 窗口、重叠字幕去重；合并后重新构建客户端。
+2. 运行自托管 Windows/Ubuntu 或手工：`audio_routed.xsa` → SDT → `gen-machine-conf` → `meta-audio` layer BitBake → `.wic.xz` + `BOOT.BIN`；配好 runner 变量/标签（不写死）。
+3. 烧卡并上板：串口启动、`audio-noded`、静态 IP/SSH、LED 16 组合、UDP 流、板卡模式调用本机 ASR、真实中文/英文歌曲字幕测试；定位“板卡模式不好听”的原因。
+4. 在合适 tag（如 `v0.1.0`）运行 `release-client.yml` 发布 exe+安装包。
