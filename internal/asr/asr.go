@@ -16,8 +16,12 @@ import (
 	"time"
 )
 
-// DefaultTimeout is the contract ASR request timeout (10 s).
-const DefaultTimeout = 10 * time.Second
+// DefaultTimeout is the contract ASR request timeout (30 s; 10 s audio
+// windows with larger Whisper models and beam search can take well over 10 s).
+const DefaultTimeout = 30 * time.Second
+
+// DefaultWindowMs is the default ASR audio window length sent to the service.
+const DefaultWindowMs = 10000
 
 // ErrNotConfigured is returned when no ASR URL is configured.
 var ErrNotConfigured = errors.New("asr: service url not configured")
@@ -110,7 +114,7 @@ func (c *Client) Transcribe(ctx context.Context, req Request) (Response, error) 
 		req.Rate = 48000
 	}
 	if req.WindowMs == 0 {
-		req.WindowMs = 3000
+		req.WindowMs = DefaultWindowMs
 	}
 	if req.Channels != 1 && req.Channels != 2 {
 		return resp, fmt.Errorf("asr: invalid channels %d", req.Channels)
