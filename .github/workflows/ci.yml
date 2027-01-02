@@ -68,14 +68,31 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: Build audio-link.exe
+      - name: Ensure NSIS is available
+        shell: pwsh
+        run: |
+          $nsis = @('C:\Program Files (x86)\NSIS', 'C:\Program Files\NSIS') |
+            Where-Object { Test-Path (Join-Path $_ 'makensis.exe') } |
+            Select-Object -First 1
+          if (-not $nsis) {
+            choco install nsis -y --no-progress
+            $nsis = @('C:\Program Files (x86)\NSIS', 'C:\Program Files\NSIS') |
+              Where-Object { Test-Path (Join-Path $_ 'makensis.exe') } |
+              Select-Object -First 1
+          }
+          if (-not $nsis) { throw 'NSIS (makensis.exe) not found after install' }
+          $nsis | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Build audio-link.exe and NSIS installer
         shell: pwsh
         working-directory: cmd/audio-link
-        run: wails build -platform windows/amd64
+        run: wails build -platform windows/amd64 -nsis
 
-      - name: Upload audio-link.exe
+      - name: Upload audio-link.exe and installer
         uses: actions/upload-artifact@v4
         with:
           name: audio-link-windows
-          path: cmd/audio-link/build/bin/audio-link.exe
+          path: |
+            cmd/audio-link/build/bin/audio-link.exe
+            cmd/audio-link/build/bin/audio-link-amd64-installer.exe
           if-no-files-found: error

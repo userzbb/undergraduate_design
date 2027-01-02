@@ -1,0 +1,103 @@
+name: Release Windows client
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing or new release tag, e.g. v1.0.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-client-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.ref || github.sha }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install Wails CLI
+        shell: pwsh
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@latest
+          $goBin = Join-Path (go env GOPATH) 'bin'
+          $goBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install frontend dependencies
+        shell: pwsh
+        working-directory: frontend
+        run: npm ci
+
+      - name: Ensure NSIS is available
+        shell: pwsh
+        run: |
+          $nsis = @('C:\Program Files (x86)\NSIS', 'C:\Program Files\NSIS') |
+            Where-Object { Test-Path (Join-Path $_ 'makensis.exe') } |
+            Select-Object -First 1
+          if (-not $nsis) {
+            choco install nsis -y --no-progress
+            $nsis = @('C:\Program Files (x86)\NSIS', 'C:\Program Files\NSIS') |
+              Where-Object { Test-Path (Join-Path $_ 'makensis.exe') } |
+              Select-Object -First 1
+          }
+          if (-not $nsis) { throw 'NSIS (makensis.exe) not found after install' }
+          $nsis | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Build exe and NSIS installer
+        shell: pwsh
+        working-directory: cmd/audio-link
+        run: wails build -platform windows/amd64 -nsis
+
+      - name: Collect release assets
+        shell: pwsh
+        run: |
+          $bin = 'cmd/audio-link/build/bin'
+          if (-not (Test-Path "$bin/audio-link.exe")) { throw 'audio-link.exe missing' }
+          if (-not (Test-Path "$bin/audio-link-amd64-installer.exe")) { throw 'NSIS installer missing' }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "$bin/audio-link.exe" 'dist/audio-link-windows-amd64.exe'
+          Copy-Item "$bin/audio-link-amd64-installer.exe" 'dist/audio-link-windows-amd64-installer.exe'
+          $lines = Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)"
+          }
+          $lines | Set-Content -Encoding ascii 'dist/SHA256SUMS.txt'
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: audio-link-windows-release
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if (-not $env:RELEASE_TAG) { throw 'release tag is empty' }
+          gh release view $env:RELEASE_TAG 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:RELEASE_TAG --target ${{ github.sha }} --title $env:RELEASE_TAG --generate-notes
+          }
+          gh release upload $env:RELEASE_TAG (Get-ChildItem dist -File | ForEach-Object { $_.FullName }) --clobber
