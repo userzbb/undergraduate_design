@@ -108,12 +108,23 @@ jobs:
           }
           Copy-Item hardware/bd/zcap_bd.tcl dist/zcap_bd.tcl
           tar.exe -czf dist/sdt-boot.tar.gz -C build/sdt-routed .
-          Get-ChildItem dist -File |
-            ForEach-Object {
-              $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-              "{0}  {1}" -f $hash, $_.Name
-            } |
-            Set-Content dist/SHA256SUMS -Encoding ascii
+          # Get-FileHash is unavailable in this runner's Windows PowerShell module set;
+          # use the .NET SHA256 implementation instead.
+          $sha = [System.Security.Cryptography.SHA256]::Create()
+          try {
+            $lines = foreach ($f in Get-ChildItem dist -File) {
+              $stream = [System.IO.File]::OpenRead($f.FullName)
+              try {
+                $digest = [BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', ''
+              } finally {
+                $stream.Dispose()
+              }
+              "{0}  {1}" -f $digest.ToLower(), $f.Name
+            }
+          } finally {
+            $sha.Dispose()
+          }
+          $lines | Set-Content dist/SHA256SUMS -Encoding ascii
           Get-ChildItem dist | Format-Table Name, Length
 
       - name: Upload workflow artifacts
