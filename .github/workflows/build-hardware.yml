@@ -75,6 +75,18 @@ jobs:
           if (-not (Test-Path $bash)) { $bash = 'C:\Program Files\Git\bin\bash.exe' }
           $drive = $gen.Substring(0, 1).ToLower()
           $genUnix = '/' + $drive + ($gen.Substring(2) -replace '\\', '/')
+          # Vivado ships both a Linux ELF `dtc` and a Windows `dtc.exe` in bin/.
+          # Under Git Bash, `command -v dtc` may pick the ELF and fail with
+          # "Exec format error", so put a dtc.exe wrapper first on PATH.
+          $vivadoDir = Split-Path (Get-Command vivado -ErrorAction Stop).Source -Parent
+          $dtcExe = Join-Path $vivadoDir 'dtc.exe'
+          if (-not (Test-Path $dtcExe)) { throw "dtc.exe not found next to vivado: $dtcExe" }
+          $dtcWrap = Join-Path $env:RUNNER_TEMP 'dtcwrap'
+          New-Item -ItemType Directory -Force $dtcWrap | Out-Null
+          $dtcUnix = '/' + $dtcExe.Substring(0, 1).ToLower() + ($dtcExe.Substring(2) -replace '\\', '/')
+          $wrapper = "#!/usr/bin/env bash`nexec `"$dtcUnix`" `"`$@`"`n"
+          [IO.File]::WriteAllText((Join-Path $dtcWrap 'dtc'), $wrapper, [Text.Encoding]::ASCII)
+          $env:PATH = "$dtcWrap;$env:PATH"
           & $bash $genUnix 'build/vivado/zcap_routed.xsa' --outdir 'build/sdt-routed' --custom-dts 'linux/image/zcap-system.dtsi'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path build/sdt-routed/zcap_routed.bit)) {
