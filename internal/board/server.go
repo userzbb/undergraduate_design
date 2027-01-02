@@ -181,16 +181,17 @@ func New(opt Options) *Server {
 		asrStft:    asrStft,
 		asrVocal:   dsp.NewVocalExtractor(stftSize),
 		asrDenoise: dsp.NewDenoiseProcessor(stftSize),
-		asrTap:     make([]int16, asrWindowFrames*2),
-		blkL:       make([]float64, audioBlockFrames),
-		blkR:       make([]float64, audioBlockFrames),
-		preL:       make([]float64, audioBlockFrames),
-		preR:       make([]float64, audioBlockFrames),
-		asrPreL:    make([]float64, audioBlockFrames),
-		asrPreR:    make([]float64, audioBlockFrames),
-		asrMono:    make([]int16, audioBlockFrames),
-		outPCM:     make([]int16, audioBlockSamples),
-		silence:    make([]int16, audioBlockSamples),
+		// ASR tap ring: 10 s at 48 kHz, up to stereo (480000*2 int16 = 1.92 MB).
+		asrTap:  make([]int16, asrWindowFrames*2),
+		blkL:    make([]float64, audioBlockFrames),
+		blkR:    make([]float64, audioBlockFrames),
+		preL:    make([]float64, audioBlockFrames),
+		preR:    make([]float64, audioBlockFrames),
+		asrPreL: make([]float64, audioBlockFrames),
+		asrPreR: make([]float64, audioBlockFrames),
+		asrMono: make([]int16, audioBlockFrames),
+		outPCM:  make([]int16, audioBlockSamples),
+		silence: make([]int16, audioBlockSamples),
 	}
 	s.fifoL = fillLatency(make([]float64, 0, 1024), stft.Latency())
 	s.fifoR = fillLatency(make([]float64, 0, 1024), stft.Latency())
