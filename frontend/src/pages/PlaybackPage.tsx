@@ -1,4 +1,5 @@
 import { Alert } from "../components/Alert";
+import { HwAccelBadge } from "../components/HwAccelBadge";
 import { Icon } from "../components/Icon";
 import { Kv, KvGrid } from "../components/Kv";
 import {
@@ -172,6 +173,7 @@ export function PlaybackPage({ onNavigate }: { onNavigate: (page: PageId) => voi
             </p>
           </div>
           <div className="card-head-side">
+            <HwAccelBadge state={state} requested={state.config.hwAccel} algo="STFT/ISTFT + DSP" />
             <span className={`badge badge-${tone}`}>{formatPhase(state.phase)}</span>
           </div>
         </div>

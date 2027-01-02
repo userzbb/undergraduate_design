@@ -75,28 +75,27 @@ export interface HwAccelStatus {
   label: string;
 }
 
-// FPGA (PL) DSP state from STATUS flags. FlagHWReady/FlagHWActive are absent
-// on older board firmware: missing bits mean CPU fallback, never an error.
-// `requested` is whether the user enabled hwAccel in the config.
+// Board PL DSP hardware-acceleration state from STATUS flags.
+// FlagHWReady/FlagHWActive are absent on older board firmware: missing bits
+// mean CPU fallback, never an error. `requested` is whether the user enabled
+// hwAccel in the config/draft.
 export function hwAccelStatus(state: UIState | null, requested: boolean): HwAccelStatus {
   if (!state || state.mode === "local") {
-    return { tone: "neutral", label: "本地模式（无板端 PL）" };
+    return { tone: "neutral", label: "本地模式不适用（无板端 Zynq PL）" };
+  }
+  if (!requested) {
+    // A stale/partial status must not claim acceleration the user did not ask for.
+    return state.haveStatus && state.statusFlags.hwReady
+      ? { tone: "neutral", label: "Zynq PL 就绪（硬件加速未启用）" }
+      : { tone: "neutral", label: "未启用（Zynq PS CPU 处理）" };
   }
   if (!state.haveStatus) {
-    return requested
-      ? { tone: "neutral", label: "等待板端状态" }
-      : { tone: "neutral", label: "CPU（未启用 FPGA 加速）" };
+    return { tone: "neutral", label: "已启用，等待板端 Zynq PL" };
   }
   const flags = state.statusFlags;
-  if (flags.hwActive) return { tone: "green", label: "HW 加速中" };
-  if (flags.hwReady) {
-    return requested
-      ? { tone: "accent", label: "HW 就绪" }
-      : { tone: "neutral", label: "HW 就绪（未启用）" };
-  }
-  return requested
-    ? { tone: "amber", label: "CPU 回退（硬件未就绪）" }
-    : { tone: "neutral", label: "CPU（未启用 FPGA 加速）" };
+  if (flags.hwActive) return { tone: "green", label: "Zynq PL 硬件加速中" };
+  if (flags.hwReady) return { tone: "accent", label: "已启用，等待板端 Zynq PL" };
+  return { tone: "amber", label: "CPU 回退（Zynq PS 处理器处理）" };
 }
 
 // Whether the ASR service that this mode depends on is ready. Local mode

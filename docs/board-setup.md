@@ -251,8 +251,16 @@ Board configuration (already in `audio-noded.service` and `config.json`):
   clears the HW status bits. STATUS `flags` bit8 (`hw_ready`) means hardware
   is ready, bit9 (`hw_active`) means DSP is currently running in hardware;
   older firmware never sets them and the Windows client shows `CPU 回退`.
-  The client toggle is **均衡与滤波 → FPGA 硬件加速（板端 DSP）** (board mode
-  only; local mode never sends the flag).
+  The client toggle is **系统 → 硬件加速 → 启用板端硬件加速** (board mode
+  only; local mode never sends the flag); the same page lists the hardware
+  (Zynq-7020 PL DSP engine, AXI4-Stream + AXI DMA at 0x40020000, AXI4-Lite
+  `audio_dsp` at 0x40010000, PS7 `S_AXI_HP0`, FCLK0 100 MHz, unchanged
+  `audio_ctrl` LEDs at 0x40000000), PL modules, algorithms and the
+  non-accelerated parts (ASR/Whisper on the PC; PS ARM Cortex-A9 runs the Go
+  CPU DSP fallback). Feature pages (均衡与滤波, 人声与降噪, 实时频谱, 播放) show
+  a read-only acceleration status badge with algorithm attribution; 歌词字幕
+  stays on the PC ASR service with no hardware switch. The board also falls
+  back to CPU DSP as a whole and clears the HW status bits on any failure.
 - **Optional vocal-fed ASR**: CONFIG `flags` bit3 (`ASR_VOCAL_SOURCE`, default
   `0`) selects the ASR tap. Default `0` sends the raw input and is independent
   of the vocal-extraction button. Set bit3 to `1` (recommended for songs) to
