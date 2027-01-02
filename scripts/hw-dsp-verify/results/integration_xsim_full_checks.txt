@@ -1,0 +1,41 @@
+CHECK full.id PASS got=48574453
+CHECK full.version PASS got=00010000
+CHECK full.caps0 PASS got=00000000
+CHECK full.bypass_m_valid_asserted PASS 
+CHECK full.bypass_backpressure_no_loss PASS 
+INFO partA_cycles=88615 out_count=128
+CHECK full.bypass_hop0_emitted_128 PASS ok=1 out=128
+CHECK full.bypass_tlast PASS err=0
+CHECK full.bypass_tvalid_stable PASS err=0
+CHECK full.bypass_hop0_bit_exact PASS mismatches=0
+CHECK full.srst1_done PASS 
+CHECK full.srst2_done PASS 
+CHECK full.srst_ctrl_preserved PASS got=00000001
+CHECK full.srst_strength_preserved PASS got=12345
+CHECK full.srst_block_preserved PASS got=123
+CHECK full.srst_coef_preserved PASS got=00400000
+CHECK full.srst_seq_cleared PASS got=0
+CHECK full.srst_progress_cleared PASS got=0
+CHECK full.srst_noise_status_cleared PASS status=00000011
+CHECK full.srst_rerun_bit_identical PASS ok=1 mismatches=0
+CHECK full.learn_started PASS 
+CHECK full.learn_progress_1 PASS 
+CHECK full.learn_progress_2 PASS 
+CHECK full.learn_status_learning PASS status=00000015
+CHECK full.learn_1to1_progress_2 PASS got=2
+CHECK full.learn_1to1_still_learning PASS status=00000015
+CHECK full.learn_abort_progress_2 PASS got=2
+CHECK full.learn_abort_ready0 PASS status=00000011
+CHECK full.learn_srst_clears_progress PASS got=0
+INFO partD_cycles=500248 out_count=2432
+CHECK full.spec_2432_outputs PASS ok=1 out=2432
+CHECK full.spec_seq_1 PASS 
+CHECK full.spec_seq_read_1 PASS got=1
+CHECK full.spec_tlast PASS err=0
+CHECK full.spec_tvalid_stable PASS err=0
+CHECK full.spec_output_window_bit_exact PASS mismatches=0
+CHECK full.spec_bins_bit_exact PASS mismatches=0
+SUMMARY checks=35 pass=35 fail=0
+INFO: Simulation Memory Usage: 37960 KB (Peak: 37960 KB)
+INFO: Simulation CPU Usage: 48358 ms
+INFO: [Common 17-206] Exiting xsim at Sun Jan  3 01:35:00 2027...

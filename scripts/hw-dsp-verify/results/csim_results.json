@@ -1,9 +1,9 @@
 {
   "flow": "csim",
-  "hls_src": "E:\\Users\\zizim\\orca\\workspaces\\audio-link\\hw-dsp-hls\\hardware\\hls",
+  "hls_src": "E:\\Users\\zizim\\orca\\workspaces\\audio-link\\hardware\\hls",
   "source_sha256": {
-    "audio_dsp_core.cpp": "b831d9701a0e574bbb7c8fc18585bb7fb42b0f94c5080918ed984fc0020ab76b",
-    "audio_dsp_core.h": "bc4501ed43be97af045faad47c8cc5f4b5e950a223ab5a56944f939e328cc0dc",
+    "audio_dsp_core.cpp": "d0eb35f100c7879a2759e7e459889b326940c9456f4110beb05fcf528df6a576",
+    "audio_dsp_core.h": "99423aba15fbb8de466d31b086509e49dd800616f4d03962e23bcf096eea9c5b",
     "hwdsp_tables.h": "c44dbd6b9077f358bf7558d03d74e0f0efeae42875aa2079ff8b46c651719376"
   },
   "rc": 0,

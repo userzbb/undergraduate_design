@@ -35,6 +35,7 @@ def write_config(path: str) -> None:
         f.write("clock=10\n")
         f.write("syn.cflags=-std=c++17\n")
         f.write("syn.compile.pipeline_loops=0\n")
+        f.write("package.output.format=ip\n")
 
 
 def num(v: str) -> int:

@@ -16,7 +16,8 @@ scripts and test benches live under `scripts/hw-dsp-verify/`:
 | `run_vector_csim.py` | Stages core sources + independent bench + vectors; runs `vitis-run --mode hls --csim`; emits JSON |
 | `run_core_csynth.py` | Stages core sources; runs `v++ --compile --mode hls`; parses `csynth.rpt` |
 | `stub_audio_dsp_core.sv`, `tb_wrapper.sv`, `run_wrapper_xsim.py` | Wrapper protocol XSim bench with a behavioral core stub (fast, contract/driver-facing behavior) |
-| `tb_integration.sv`, `run_integration_xsim.py` | Wrapper + exported HLS core RTL XSim integration (first bypass hop vs golden vector) |
+| `tb_integration.sv`, `run_integration_xsim.py` | Wrapper + exported HLS core RTL XSim integration (first bypass hop vs golden vector, old export + b831) |
+| `tb_integration_full.sv`, `run_integration_full_xsim.py` | Wrapper + final core RTL full integration XSim (bypass+backpressure, soft reset/config, CTRL[5], 22-hop spectrum vector) |
 | `check_contract.py` | Static port/attribute/register/interface/wrapper checks vs contract + `internal/hwdsp` |
 | `results/` | Captured JSON / check logs for the recorded runs (csim, csynth, wrapper XSim, integration XSim, static contract) |
 
@@ -37,17 +38,13 @@ only HLS csynth estimate).
 
 | Item | Revision | SHA-256 (key file) |
 |---|---|---|
-| Wrapper `hardware/rtl/hw_dsp/audio_dsp_top.sv` (fixed, current) | `eafe547` (main `973ef9d`) | `5e9fa8830c0d6a5ad30511d6113179f22e58331c6e8286cce5b336425d6f934a` |
-| Wrapper (first verified, buggy input gating) | `244de0c` (main `0595643`) | `b51f02e76e0897f0a0d3807556bafef3b5089fad8c8497b62e813ed9eec30794` |
-| Core `hardware/hls/audio_dsp_core.cpp` (d10f157 csim baseline) | `d10f157` | `9d55b5221bcd5d4904ba46396ba0a7c85f84c2eb73b013076a768ba7ad59079c` |
-| Core optimized commit (constant-trip FFT) | `388dc5c` / merge `b16637e` | `ce1ed6ca7543a8b6183a0f32a62926ad9b6a68bdbc769b7ee5eba62ca6f2700c` |
-| Core final optimization worktree (verified) | `b16637e` + WIP `b831d9…` (commit final pending merge) | `b831d9701a0e574bbb7c8fc18585bb7fb42b0f94c5080918ed984fc0020ab76b` |
-| Exported IP RTL used for integration XSim (old export) | `../hw-dsp-hls-ip/build/hls/audio_dsp_core/hls/impl/verilog` (HLS_SYN_LAT 348,000,868; LUT 48,891; pre-optimization `d10f157` export; with wrapper `eafe547` PASS 7/7) | — |
-| Optimized core RTL for integration XSim | `build/hw-dsp-verify/csynth-final/work/hls/syn/verilog` (generated from `b831d9…`; with wrapper `eafe547` PASS 7/7) | — |
-
-> Final core commit + final wrapper fix commit runs are recorded in §4–§10
-> when available; the tables below are updated with the final revision only
-> after a clean re-run.
+| Wrapper `hardware/rtl/hw_dsp/audio_dsp_top.sv` (current fixed) | `eafe547` (main `973ef9d`; final main merge `d8f297e`) | `5e9fa8830c0d6a5ad30511d6113179f22e58331c6e8286cce5b336425d6f934a` |
+| Wrapper first verified (buggy input gating, historical) | `244de0c` | `b51f02e76e0897f0a0d3807556bafef3b5089fad8c8497b62e813ed9eec30794` |
+| Core final (G1) `hardware/hls/audio_dsp_core.cpp` | `5c44617` (merged main `d8f297e`) | cpp `d0eb35f100c7879a2759e7e459889b326940c9456f4110beb05fcf528df6a576`; header `99423aba15fbb8de466d31b086509e49dd800616f4d03962e23bcf096eea9c5b`; tables `c44dbd6b9077f358bf7558d03d74e0f0efeae42875aa2079ff8b46c651719376` |
+| Core historical baselines | `d10f157` / `388dc5c` (merge `b16637e`) | baseline cpp `9d55b522…`; attempt-1 cpp `ce1ed6ca…` |
+| Independent final IP export (this round) | `build/hw-dsp-verify/csynth-final3/audio_dsp_core.zip` and `work/hls/impl/ip/hdl/verilog` (from final source `d0eb35f…`) | zip `b5ad57b0fe2282150678b2e567928b7961952b2a540ee7a81653ae577cca7e53` |
+| Core worker IP export (reference only) | `../hw-dsp-hls/build/hls/audio_dsp_core/audio_dsp_core.zip` (from `5c44617`) | zip `13f0762d0a17a5281043a3e4c2d645a3350ace5644564e4d029debe1f05b99be` |
+| Old exported IP RTL (historical integration evidence) | `../hw-dsp-hls-ip/build/hls/audio_dsp_core/hls/impl/verilog` (`d10f157` export; LUT 48,891; HLS_SYN_LAT 348,000,868) | — |
 
 ## 2. Environment
 
@@ -61,36 +58,40 @@ only HLS csynth estimate).
 ### Reproduce
 
 ```powershell
-# 1. Golden-vector core csim (independent bench + edge tests)
+# 1. Golden-vector core csim (final core 5c44617; 8 vectors + edge tests)
 python scripts/hw-dsp-verify/run_vector_csim.py `
-    --hls-src ../hw-dsp-hls/hardware/hls `
+    --hls-src ../hardware/hls `
     --vectors hardware/sim/hwdsp/vectors `
-    --out build/hw-dsp-verify/csim
+    --out build/hw-dsp-verify/csim-final3
 
-# 2. Core csynth (classic HLS flow, matches wrapper port expectations)
+# 2. Core csynth + independent IP export (classic HLS flow)
 python scripts/hw-dsp-verify/run_core_csynth.py `
-    --hls-src ../hw-dsp-hls/hardware/hls `
-    --out build/hw-dsp-verify/csynth
+    --hls-src ../hardware/hls `
+    --out build/hw-dsp-verify/csynth-final3
 
-# 3. Wrapper protocol XSim (behavioral core stub; 131/128 checks)
+# 3. Wrapper protocol XSim (behavioral core stub; 128 checks)
 python scripts/hw-dsp-verify/run_wrapper_xsim.py `
     --wrapper ../hardware/rtl/hw_dsp/audio_dsp_top.sv `
     --tb scripts/hw-dsp-verify/tb_wrapper.sv --core stub `
     --out build/hw-dsp-verify/wrapper-xsim
 
-# 4. Wrapper + exported HLS core RTL integration XSim (bypass hop 0)
+# 4. Wrapper + old exported IP RTL integration XSim (historical, 7 checks)
 python scripts/hw-dsp-verify/run_integration_xsim.py `
     --wrapper ../hardware/rtl/hw_dsp/audio_dsp_top.sv `
     --core-rtl-dir ../hw-dsp-hls-ip/build/hls/audio_dsp_core/hls/impl/verilog `
-    --out build/hw-dsp-verify/integration-xsim
-#    (or --core-rtl-dir build/hw-dsp-verify/csynth-final/work/hls/syn/verilog
-#     for the freshly synthesized optimized core RTL)
+    --out build/hw-dsp-verify/integration-xsim-new
 
-# 5. Static contract/interface checks
+# 5. Wrapper + final core RTL full integration XSim (35 checks)
+python scripts/hw-dsp-verify/run_integration_full_xsim.py `
+    --wrapper ../hardware/rtl/hw_dsp/audio_dsp_top.sv `
+    --core-rtl-dir build/hw-dsp-verify/csynth-final3/work/hls/impl/ip/hdl/verilog `
+    --out build/hw-dsp-verify/integration-xsim-full3
+
+# 6. Static contract/interface checks (final wrapper + final core header)
 python scripts/hw-dsp-verify/check_contract.py `
     --sv ../hardware/rtl/hw_dsp/audio_dsp_top.sv `
-    --core-header ../hw-dsp-hls/hardware/hls/audio_dsp_core.h `
-    --json build/hw-dsp-verify/contract_static.json
+    --core-header ../hardware/hls/audio_dsp_core.h `
+    --json scripts/hw-dsp-verify/results/contract_static.json
 ```
 
 ## 3. Golden vectors — independent core csim
@@ -102,9 +103,11 @@ compares every output frame of the stored window bit-exactly, checks core
 `m_axis` tlast on the 128th frame of every hop, checks `m_spec` 512-beat
 snapshot / `SPECTRUM_SEQ` / bins, and observes `stat_*` status outputs.
 
-Run executed against core **`b831d9…`** (constant-trip FFT + shared
-pipelined FFT stages + shared div/sqrt, `syn.compile.pipeline_loops=0`) and
-baseline `d10f157`/`388dc5c`:
+Run executed against final core **`5c44617`** (`audio_dsp_core.cpp` SHA-256
+`d0eb35f1…`, header `99423aba…`, tables `c44dbd6b…`;
+`syn.compile.pipeline_loops=0`); previous runs covered `b831d9…`,
+`388dc5c`, and `d10f157`. Final run: `build/hw-dsp-verify/csim-final3`
+(committed evidence `scripts/hw-dsp-verify/results/csim_results.json`).
 
 | Vector | ctrl | Input frames | Hops | Total out | Compared window | Mismatches | Max abs diff | Bit-exact | Spectrum | STATUS (ready/learn/prog/err) |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -209,20 +212,42 @@ the real-core interaction is covered by §5.
 
 ## 5. Wrapper + real HLS core RTL integration (XSim)
 
+### 5.1 Historical integration (bypass hop 0, 7 checks)
+
 Bench `tb_integration.sv` streams the first 4 hops (512 frames) of
-`bypass.vec` through `audio_dsp_top` + exported HLS `audio_dsp_core` RTL
-(`hw-dsp-hls-ip/build/hls/audio_dsp_core/hls/impl/verilog`, pre-optimization
-`d10f157` export) and compares the first 128 emitted output frames bit-exactly
-against the golden vector. Results:
+`bypass.vec` through `audio_dsp_top` + exported HLS `audio_dsp_core` RTL and
+compares the first 128 emitted output frames bit-exactly against the golden
+vector.
 
 | Check | Result |
 |---|---|
 | `integ.id` / `integ.version` / `integ.caps0` | PASS (0x48574453 / 0x00010000 / 0) |
 | `integ.reset_stream_gated` | PASS (tready=0, mvalid=0 under reset) |
-| `integ.first_hop_emitted_128` | PASS (`out_count=128`, 158,897 cycles simulated) |
+| `integ.first_hop_emitted_128` | PASS (`out_count=128`, 158,897 cycles simulated on old export) |
 | `integ.tlast_hop128` | PASS |
-| `integ.bypass_hop0_bit_exact` (old `d10f157` export) | **PASS on fixed wrapper `eafe547`** — 7/7 checks PASS, `mismatches=0`, `waited 158897 cycles` for the first 128 output frames (4 hops, bypass mode; ≈39.7k cycles/hop on old exported RTL). On wrapper `244de0c` this check **FAILED** (127/128 mismatches, shifted/duplicated first frame) — see D1. |
-| `integ.bypass_hop0_bit_exact` (optimized `b831d9` RTL) | **PASS** — 7/7 checks PASS, `mismatches=0`, `waited 43729 cycles` for the first 128 output frames (4 hops, bypass mode; ≈10.9k cycles/hop measured on the optimized RTL). |
+| `integ.bypass_hop0_bit_exact` (old `d10f157` export, wrapper `eafe547`) | **PASS** — 7/7 checks PASS, `mismatches=0`, `waited 158897 cycles` for first 128 frames (4 hops, bypass; ≈39.7k cycles/hop). On buggy wrapper `244de0c` this check FAILED (127/128 mismatches) — see D1. |
+| `integ.bypass_hop0_bit_exact` (optimized `b831d9` RTL, wrapper `eafe547`) | **PASS** — 7/7 checks PASS, `mismatches=0`, `waited 43729 cycles` first 128 frames (4 hops, bypass; ≈10.9k cycles/hop). |
+
+Committed logs: `results/integration_xsim_checks.txt` (old export),
+`results/integration_xsim_opt_checks.txt` (b831).
+
+### 5.2 Final core (`5c44617`) full integration with wrapper `eafe547` (35 checks, PASS)
+
+Command per §Reproduce #5: wrapper `../hardware/rtl/hw_dsp/audio_dsp_top.sv`
+(SHA `5e9fa883…`) + independently synthesized/exported core RTL
+`build/hw-dsp-verify/csynth-final3/work/hls/impl/ip/hdl/verilog` (from final
+core `5c44617`). Log:
+`build/hw-dsp-verify/integration-xsim-full3/xsim_out.log` (committed summary
+`results/integration_xsim_full_checks.txt`).
+
+| Part / checks | Result | Measured |
+|---|---|---|
+| IDs / reset gating: `full.id`, `full.version`, `full.caps0` | PASS | 0x48574453 / 0x00010000 / 0 |
+| **A. bypass 4-hop + backpressure**: `full.bypass_m_valid_asserted`, `full.bypass_backpressure_no_loss`, `full.bypass_hop0_emitted_128`, `full.bypass_tlast`, `full.bypass_tvalid_stable`, `full.bypass_hop0_bit_exact` | **PASS** | 512 input frames (4 hops), m_axis stalled 500 cycles then toggled ready; 128 frames bit-exact (`mismatches=0`), `tlast_err=0`, `stab_err=0`; `partA_cycles=88615` |
+| **B. soft reset idempotence + config preserve**: `full.srst1_done`, `full.srst2_done`, `full.srst_ctrl_preserved`, `full.srst_strength_preserved`, `full.srst_block_preserved`, `full.srst_coef_preserved`, `full.srst_seq_cleared`, `full.srst_progress_cleared`, `full.srst_noise_status_cleared`, `full.srst_rerun_bit_identical` | **PASS** | two consecutive CTRL[7] W1P resets with enable=1; CTRL=0x1, STRENGTH=12345, BLOCK=123, COEF0=0x00400000 preserved; SEQ/progress/noise/error cleared; rerun 4 hops bit-identical (`mismatches=0`) |
+| **C. CTRL[5] learn semantics**: `full.learn_started`, `full.learn_progress_1`, `full.learn_progress_2`, `full.learn_status_learning`, `full.learn_1to1_progress_2`, `full.learn_1to1_still_learning`, `full.learn_abort_progress_2`, `full.learn_abort_ready0`, `full.learn_srst_clears_progress` | **PASS** | 0→1 starts learning, two hops give progress 1→2; 1→1 rewrite leaves progress=2 and learning=1; 1→0 abort freezes progress=2 ready=0; soft reset clears progress=0 |
+| **D. golden spectrum vector**: `full.spec_2432_outputs`, `full.spec_seq_1`, `full.spec_seq_read_1`, `full.spec_tlast`, `full.spec_tvalid_stable`, `full.spec_output_window_bit_exact`, `full.spec_bins_bit_exact` | **PASS** | 2816 input frames (22 hops), 2432 outputs; SPECTRUM_SEQ=1; 512 output frames [1920,2432) bit-exact (`mismatches=0`); 512 SPECTRUM bins bit-exact (`mismatches=0`); `tlast_err=0`, `stab_err=0`; `partD_cycles=500248` (includes 32,889-cycle snapshot after last output) |
+| **Total** | **35/35 PASS** | `SUMMARY checks=35 pass=35 fail=0` |
 
 ### Defect D1 (found on wrapper `244de0c`; fixed in `eafe547`, independently re-verified PASS): input FIFO head duplicated into HLS core
 
@@ -242,26 +267,18 @@ consumed as the first input frames of the hop, shifting/duplicating data.
 XSim probe confirmed `core_state=0`, `in_count=76`, `core_s_axis_TREADY=1`
 while idle. Static check `wrapper.core_axis_valid_gated` flags the same issue.
 
-Required fix (applied only in a verification copy; source untouched):
-gate `core_s_axis_TVALID` to an active hop invocation in both branches,
-e.g. `((core_state == CS_RUN) && launch_hop) && (discard ? 1'b1 : !fifo_empty)`.
-This also prevents `discard=1` from pre-loading zeros into the idle AXIS
-regslice during a soft reset requested while no hop is in flight (the same
-mechanism can otherwise pollute the next hop after reset).
-
-Fix landed in `eafe547` (main `973ef9d`): `core_s_axis_TVALID` is now gated
-by `(core_state == CS_RUN) && launch_hop && hop_beat_cnt < 128 && (discard || !fifo_empty)`
-and hop launch additionally requires `ctrl_enable && fifo_full` (avoids
-launching a hop call while disabled). Independent integration XSim with this
-wrapper + exported core RTL passes 7/7 checks (`integ.bypass_hop0_bit_exact
-PASS`, `mismatches=0`, `tlast_hop128 PASS`, 158,897 cycles to first output hop).
-The `hop_beat_cnt < 128` cap also addresses the related idle-`discard`
-pollution path (valid is never asserted outside an active hop call).
+Fix landed in `eafe547` (main `973ef9d`): `core_s_axis_TVALID` is gated by
+`(core_state == CS_RUN) && launch_hop && hop_beat_cnt < 128 && (discard || !fifo_empty)`
+and hop launch additionally requires `ctrl_enable && fifo_full`. Independently
+re-verified PASS with old export (`7/7`), `b831d9` (`7/7`), and final
+`5c44617` full integration (`35/35`, bypass bit-exact + backpressure/control/
+spectrum).
 
 ## 6. Static contract / driver alignment checks
 
-`check_contract.py` against wrapper `eafe547` (fixed) + core header `bc4501…` (`b831d9` core):
-**132 checks, 0 errors, 1 warning (contract doc erratum)**. On wrapper
+`check_contract.py` against final wrapper `eafe547` (fixed) + final core header
+`99423aba…` (`5c44617`): **132 checks, 0 errors, 1 warning (contract doc
+erratum)**. Committed result: `results/contract_static.json`. On wrapper
 `244de0c` the same checker reported 1 error (`wrapper.core_axis_valid_gated`).
 
 - `audio_dsp_top` port list: all 29 contract ports present with correct
@@ -303,92 +320,95 @@ All state is file-scope static arrays/registers cleared by `reset_state`.
 
 ## 8. Performance / area gates (G1, clarified thresholds in `docs/hw-dsp-hls-plan.md`)
 
-Data source: `build/hw-dsp-verify/csynth-final/work/hls/syn/report/csynth.rpt`
+Independent data source:
+`build/hw-dsp-verify/csynth-final3/work/hls/syn/report/csynth.rpt`
 (classic HLS flow, `part=xc7z020clg400-2`, `clock=10`,
-`syn.compile.pipeline_loops=0`; source `audio_dsp_core.cpp` SHA-256
-`b831d9701a0e574bbb7c8fc18585bb7fb42b0f94c5080918ed984fc0020ab76b`,
-worktree `b16637e` + WIP; final commit pending LUT fix).
+`syn.compile.pipeline_loops=0`, `package.output.format=ip`; source
+`audio_dsp_core.cpp` SHA-256
+`d0eb35f100c7879a2759e7e459889b326940c9456f4110beb05fcf528df6a576`,
+commit `5c44617`; committed summary `results/csynth_summary.json`, exported IP
+`build/hw-dsp-verify/csynth-final3/audio_dsp_core.zip`).
 
-| Gate (G1) | Requirement | Measured (csynth.rpt) | Status (`b831d9` WIP) |
+| Gate (G1) | Requirement | Measured (`csynth.rpt`) | Verdict (`5c44617`) |
 |---|---|---|---|
-| Worst single hop call (incl. snapshot hop) | ≤ 100,000 cycles | top-level `Latency = 84,699`, `Interval = 84,700` cycles (real-time budget 266,667/hop) | PASS |
-| Average per hop (non-snapshot hop + snapshot amortized 1/18.75) | ≤ 60,000 cycles | non-snapshot path ≈ 84,699 − 32,889 = 51,810; + 32,889/18.75 = 1,754 → **≈ 53,564 cycles/hop** | PASS |
-| Spectrum 1024-pt FFT | single ≤ 200,000; amortized ≤ 15,000/hop | `spectrum_compute = 32,889` cycles; amortized 1,754 cycles/hop | PASS |
-| LUT | ≤ 25,000 | **25,023** (47%) | **FAIL (by 23 LUT; final commit pending fix)** |
-| FF | ≤ 25,000 | 16,300 (15%) | PASS |
-| DSP48 | ≤ 96 | 90 (40%) | PASS |
-| BRAM | ≤ 128 BRAM18 (=64 BRAM36) | 61 blocks (21% of xc7z020 BRAM18) | PASS |
-| Fmax estimate / slack | ≥ 110 MHz, slack ≥ 0 | 139.57 MHz, slack +0.13 ns at 10 ns | PASS |
-| csim golden vectors | 8/8 vectors + control bit-exact | 8/8 + all edge tests PASS (`§3`) | PASS |
+| Worst single hop call (incl. snapshot hop) | ≤ 100,000 cycles | top latency **84,442**, interval 84,443 cycles (budget 266,667/hop) | **PASS** |
+| Average per hop (non-snapshot + spectrum amortized 1/18.75) | ≤ 60,000 cycles | non-snapshot ≈ 84,442 − 32,889 spectrum − 514 m_spec = **51,039**; + (32,889+514)/18.75 ≈ 1,782 → **≈ 52,821 cycles/hop** (conservative without m_spec split: 84,442−32,889+1,754 = 53,307) | **PASS** |
+| Spectrum 1024-pt FFT | single ≤ 200,000; amortized ≤ 15,000/hop | `spectrum_compute = 32,889` cycles; amortized 1,782 (or 1,754 excluding m_spec emission) | **PASS** |
+| LUT | ≤ 25,000 | **24,949** (47%) | **PASS** |
+| FF | ≤ 25,000 | **16,265** (15%) | **PASS** |
+| DSP48 | ≤ 96 | **90** (40%) | **PASS** |
+| BRAM | ≤ 128 BRAM18 (= 64 BRAM36) | **61 BRAM18** (30.5 BRAM36, 21% of BRAM18) | **PASS** |
+| Fmax / slack | ≥ 110 MHz, slack ≥ 0 | **139.57 MHz**, slack **+0.13 ns** at 10 ns | **PASS** |
+| csim golden vectors | 8/8 vectors + edge tests bit-exact | 8/8 + 3 edge tests PASS (`§3`, `csim-final3`) | **PASS** |
+| Integration XSim | wrapper + final core RTL | 35/35 checks PASS (`§5.2`) | **PASS** |
 
-Module latency breakdown from the same `csynth.rpt`:
-`fft_stages_512_s = 4,449` cycles ×4 per hop (shared ping-pong FFT engine),
-`fft_stages_1024_s = 10,341`, `vocal_process = 6,192`,
-`denoise_apply_frame = 17,501`, `denoise_accumulate_frame = 263`,
-`denoise_finish_learning = 9,254` (once/375 hops), `biquad_process = 25`/sample
-×128, `spectrum_compute = 32,889`, output loop `4,224`, `reset_state = 1,154`.
-`syn.compile.pipeline_loops=0`; the pipelined loops are driven by explicit
-`#pragma HLS PIPELINE` directives. Independent XSim of this synthesized RTL
-(wrapper + core) measured 43,729 cycles from reset to the first 128-frame
-output (4 hops, bypass mode ≈ 10.9k cycles/hop), confirming the static
-84,700-cycle figure is a conservative all-feature worst case.
+Module latencies parsed independently from the same `csynth.rpt`:
+`vocal_process = 6,192`, `denoise_apply_frame = 17,244`,
+`denoise_accumulate_frame = 263`, `denoise_finish_learning = 9,254`
+(once/375 hops), `biquad_process = 25`/sample ×128, `spectrum_compute = 32,889`,
+`reset_state = 1,154`; top latency 84,442 / interval 84,443.
+`syn.compile.pipeline_loops=0`; pipelined loops are driven by explicit
+`#pragma HLS PIPELINE` directives. Independent XSim of the final core RTL
+(`§5.2`) confirms the datapath/control behavior; static worst-case 84,442
+cycles is comfortably below the 266,667-cycle hop budget.
 
-Gate verdict (on WIP `b831d9`): all G1 items PASS except LUT 25,023 > 25,000
-(23 over); a final core commit with LUT ≤ 25,000 is required and will be
-re-verified here (csim + csynth + integration RTL XSim) before closing G3.
+**G1 verdict on final commit `5c44617`: ALL G1 thresholds PASS** (worst hop
+84,442 ≤ 100,000; average ≈52,821 ≤ 60,000; spectrum 32,889 ≤ 200,000 /
+1,782 ≤ 15,000; LUT 24,949 ≤ 25,000; FF 16,265 ≤ 25,000; DSP 90 ≤ 96;
+BRAM 61 ≤ 128 BRAM18; Fmax 139.57 MHz ≥ 110, slack +0.13 ≥ 0). The earlier
+`b831d9` WIP LUT violation (25,023 > 25,000) is fixed by `5c44617` (removed
+unreachable denoise saturation clamps; independent rerun confirms 24,949).
 
 ## 9. Defect / risk list
 
 1. **D1 (fixed, verified) — input stream duplication with real HLS core**:
    wrapper `244de0c` drove `core_s_axis_tvalid` while core idle; HLS AXIS
    regslice accepted FIFO head (and discard zeros) while `in_pop` was gated.
-   Fixed in `eafe547` (`core_state==CS_RUN && launch_hop && hop_beat_cnt<128`),
-   integration XSim re-run against exported core RTL PASS (7/7, bit-exact).
+   Fixed in `eafe547` (`core_state==CS_RUN && launch_hop && hop_beat_cnt<128`);
+   final integration XSim (wrapper `eafe547` + core `5c44617` RTL) PASS 35/35,
+   bypass bit-exact, backpressure stable.
 2. **D2 (fixed in wrapper `244de0c`) — soft-reset deadlock during in-flight
-   spectrum snapshot**: earlier wrapper snapshot had `core_spec_tready=!soft_reset_req`
-   with discard; current wrapper `core_spec_tready = discard ? 1 : !spec_pending_stall`
-   drains/discards m_spec; stub XSim `srst_spec.soft_reset_completes_during_spec` PASS.
-3. **D3 (fixed during verification, core)** — original `fft_fixed` variable-bound
-   loops / `ap_int<20>(699051)` OLA gain overflow: pre-fix snapshot produced
-   `-0.5×` expected output on all vectors (all 7 non-silence vectors failed
-   with max_abs_diff up to 51,967). Fixed (`ap_int<21>` in `d10f157`, then
-   constant-trip FFT loops in `388dc5c`); final csim is bit-exact on all 8 vectors.
-4. **D4 (doc erratum)** — contract BIQUAD_COEF reset `b0=0x00080000` vs actual
-   Q5.23 identity `0x00800000`.
-5. **Risk R1 / open gate** — wrapper input FIFO is 128 frames (one hop) vs
-   contract §3.5 design note 1024-frame ring; no output FIFO (AXI backpressure
-   directly stalls the HLS core). No data loss/reordering in bench; throughput
-   relies on per-hop latency < 266,667 cycles (measured csynth worst-case
-   84,700 cycles, PASS real-time). G1 literal gates still open: snapshot-hop
-   latency 84,700 > 60,000 and LUT 25,023 > 25,000 (`b831d9`).
-6. **Risk R2** — config writes during an active hop: wrapper drives live
-   `cfg_*` inputs; core snapshots config at invocation start; wrapper defers
-   launch only on `wr_commit` cycle. A write arriving after `ap_start` but in
-   the first core state cycles could theoretically race with the entry snapshot;
-   recommended wrapper hardening: latch config at `CS_LAUNCH` (verification
-   stub test only confirms the intended per-hop boundary behavior).
-7. **Risk R3** — `internal/hwdsp` on this branch's `ReadSpectrum` reads SEQ once
-   then 512 words; wrapper now defers bank swap/SEQ across an open 512-word
-   scan and provides coherent old-bank reads, so no tear occurs even without
-   re-read, but software should retain the coordinator's re-read-on-SEQ-change
-   logic (as fixed in board server) for robustness; driver also carries unused
-   legacy `RegDMAStatus=0x009C`.
-8. **D5 (minor / doc)** — HLS core docs label BRAM 42 as 36K blocks, while
-   `csynth.rpt` counts 42 BRAM_18K (=21 BRAM36); both are within the ≤64 gate.
+   spectrum snapshot**: `core_spec_tready = discard ? 1 : !spec_pending_stall`
+   drains/discards `m_spec`; stub XSim
+   `srst_spec.soft_reset_completes_during_spec` PASS.
+3. **D3 (fixed during verification, core; historical)** — original
+   variable-bound FFT loops / `ap_int<20>(699051)` OLA gain overflow produced
+   `-0.5×` outputs. Fixed (`d10f157`, then constant-trip loops `388dc5c`,
+   final `5c44617`); final csim bit-exact on all 8 vectors.
+4. **D4 (doc erratum, open) — contract BIQUAD_COEF reset `b0=0x00080000` vs
+   actual Q5.23 identity `0x00800000`**; static checker warning only (code,
+   vectors, model use `0x00800000`). Fix contract text.
+5. **R1 — wrapper buffer sizing vs contract design note**: 128-frame input hop
+   FIFO (not 1024-frame ring) and no output FIFO; backpressure directly stalls
+   the core. Independent full integration exercised a 500-cycle output stall
+   and toggled ready with no loss/tlast error; worst static hop 84,442 cycles
+   < 266,667 budget, so real-time margin remains. Not a G1 failure.
+6. **R2 — config writes during an active hop**: wrapper drives live `cfg_*`
+   pins; core snapshots at invocation start and wrapper defers launch on
+   `wr_commit`; a write after `ap_start` in the first core cycles could race
+   with entry snapshot. Recommended wrapper hardening: latch config at
+   `CS_LAUNCH`; stub test only confirms intended per-hop boundary.
+7. **R3 — driver `ReadSpectrum` sequence robustness**: wrapper defers bank
+   swap/SEQ across an open 512-word scan and returns coherent old-bank reads;
+   software should keep re-read-on-SEQ-change logic for robustness; driver
+   still declares unused legacy `RegDMAStatus=0x009C`.
+8. **D5 (resolved in final docs)** — earlier docs called 42 BRAM as 36K blocks;
+   final core docs and this report use 61 BRAM18 (30.5 BRAM36) matching
+   `csynth.rpt`.
 
 ## 10. Not covered / limitations
 
-- Full 8-vector RTL cosim/XSim was not run (csim is bit-exact for all 8;
-  wrapper+real-core integration XSim covers one bypass hop with exported
-  `d10f157` core RTL + fixed wrapper `eafe547`; wrapper protocol XSim covers
-  all control/stream/spectrum behaviors with a behavioral core).
-- XSim integration used the pre-optimization exported IP (`d10f157`); the
-  optimized core (`b831d9…`) was verified by csim (bit-exact), csynth, and
-  wrapper integration XSim against its freshly synthesized RTL (7/7 PASS,
-  bypass hop0 bit-exact); the shipping IP export (`build/hls/audio_dsp_core`)
-  and BD rebuild with the optimized core were still pending at the time of
-  writing (G2/G4).
-- No board bring-up, XSA/SDT/machine/Yocto/DMA end-to-end or timing closure;
-  those are G4/G5. Post-synthesis timing (Vivado implementation) not measured;
-  only HLS csynth estimate (139.35 MHz).
+- Full 8-vector RTL cosim/XSim was not run for the final core: csim is
+  bit-exact on all 8 vectors + 3 edge tests; RTL integration XSim covers
+  bypass 4-hop (bit-exact + backpressure/tlast), soft reset/config
+  preservation, CTRL[5] start/1→1/abort, and the 22-hop spectrum vector
+  (512 output window + 512 bins bit-exact, SEQ=1). Vocal/denoise/biquad
+  vectors and 375-hop learning completion are covered at csim and by the
+  behavioral-core wrapper stub, not full 375-hop RTL XSim.
+- Independent IP archive produced (`csynth-final3/audio_dsp_core.zip`,
+  SHA `b5ad57b0…`); BD rebuild/integration with the optimized core and
+  post-synthesis timing closure are G2/G4, not executed here.
+- No board bring-up, XSA/SDT/machine/Yocto/DMA end-to-end; those are G4/G5.
+  Fmax 139.57 MHz / slack +0.13 ns are HLS csynth estimates, not routed
+  timing.
 - No SVA/coverage-driven verification or formal check of AXI4-Lite.

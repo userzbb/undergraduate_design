@@ -15,6 +15,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import glob
 import os
 import shutil
 import subprocess
@@ -98,6 +99,8 @@ def run_flow(project: str, flow: str, out_dir: str, work_name: str = "work",
     summary = os.path.join(work_stage, f"work.hlsrun_{flow}_summary")
     if os.path.exists(summary):
         shutil.copy2(summary, os.path.join(out_dir, os.path.basename(summary)))
+    for z in glob.glob(os.path.join(work_stage, "*.zip")):
+        shutil.copy2(z, os.path.join(out_dir, os.path.basename(z)))
     if keep_stage:
         print(f"[vitis_hls_run] stage kept at {proj_stage}", flush=True)
     else:
