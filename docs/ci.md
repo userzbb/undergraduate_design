@@ -151,7 +151,7 @@ PowerShell (Windows):
 
 ```powershell
 # Windows client exe + NSIS installer (hosted ci.yml)
-$run = (gh run list --workflow ci.yml --branch userzbb/audio-link --status success --limit 1 --json databaseId | ConvertFrom-Json).databaseId
+$run = (gh run list --workflow ci.yml --branch main --status success --limit 1 --json databaseId | ConvertFrom-Json).databaseId
 gh run download $run -n audio-link-windows -D build/client
 
 # Hardware XSA + reports + SDT (self-hosted build-hardware.yml, newest success)
@@ -170,7 +170,7 @@ gh release download $tag -D build/release
 bash / Linux:
 
 ```bash
-run=$(gh run list --workflow ci.yml --branch userzbb/audio-link --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+run=$(gh run list --workflow ci.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
 gh run download "$run" -n audio-link-windows -D build/client
 
 hw=$(gh run list --workflow build-hardware.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')

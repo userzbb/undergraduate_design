@@ -1,6 +1,6 @@
 # Implementation Plan: Zynq Audio Studio
 
-**Branch**: `userzbb/audio-link` / Spec Kit feature `001-audio-studio`  
+**Branch**: `main`（另保留归档分支 `archive/zynq-triggered-capture`） / Spec Kit feature `001-audio-studio`  
 **Status**: software/PL implemented; board image build + real-board verification pending
 
 ## Summary

@@ -6,14 +6,14 @@
 
 ## Phase 1: Setup (done)
 
-- [x] T001 Create orphan worktree/branch `userzbb/audio-link`; remove old project files; keep old `main` archive untouched.
+- [x] T001 Create orphan worktree/branch `userzbb/audio-link` (later renamed to `main`; old `main` archived as `archive/zynq-triggered-capture`).
 - [x] T002 Initialize Spec Kit (`specify init`), create feature `001-audio-studio`, update spec/plan/research/data-model/contracts/quickstart/tasks to final Architecture B.
 - [x] T003 Add `.gitignore`, README, `go.mod`; ignore build artifacts, node_modules, datasets, models cache, secrets; keep `.omp/.specify/.github` config exception.
 - [x] T004 [P] Implement `internal/protocol` header/types/audio/ACK/control/ping per `contracts/udp-protocol.md`.
 - [x] T005 [P] Implement CONFIG/Stage validation, presets, error codes in `internal/protocol/config.go`.
 - [x] T006 [P] Implement STATUS/SPECTRUM/ASR_RESULT/flags in `internal/protocol/telemetry.go`.
 - [x] T007 [P] Protocol golden/round-trip/boundary/validation tests.
-- [x] T008 Run `gofmt`, `go test ./internal/protocol`; commit M0 and push `userzbb/audio-link`.
+- [x] T008 Run `gofmt`, `go test ./internal/protocol`; commit M0 (now on `main`; old history on `archive/zynq-triggered-capture`).
 
 ## Phase 2: Foundational
 
