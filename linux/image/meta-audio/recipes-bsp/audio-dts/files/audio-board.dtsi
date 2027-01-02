@@ -1,0 +1,21 @@
+// Zynq Audio Studio board device-tree fragment (AX7Z020, GEM0).
+//
+// Board fact: the GEM0 Ethernet PHY is at MDIO address 3 (not 0/1).
+// Integrate this fragment into the EDF machine device tree / SDT-derived DTS
+// as described in ../README.md. Keep phy-mode in sync with the board's RGMII
+// wiring if the EDF machine DTS already defines it.
+
+&gem0 {
+	status = "okay";
+	phy-mode = "rgmii-id";
+	phy-handle = <&gem0_phy3>;
+
+	mdio {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		gem0_phy3: ethernet-phy@3 {
+			reg = <3>;
+		};
+	};
+};

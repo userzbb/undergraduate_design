@@ -1,0 +1,174 @@
+name: build-image
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Git ref to build (branch, tag, or SHA); empty uses the triggering ref'
+        required: false
+        default: ''
+        type: string
+      hardware_run_id:
+        description: 'build-hardware.yml run ID to download the audio-sdt artifact from'
+        required: false
+        default: ''
+        type: string
+      release_tag:
+        description: 'Optional GitHub release tag to create/update with image artifacts'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  image:
+    name: Self-hosted EDF 2026.2 image build
+    # Override with repository variable AUDIO_IMAGE_RUNNER_LABELS as a JSON
+    # array, e.g. '["self-hosted","linux","x64","edf-2026.2"]'.
+    runs-on: ${{ fromJSON(vars.AUDIO_IMAGE_RUNNER_LABELS || '["self-hosted","linux","x64","edf"]') }}
+    env:
+      AUDIO_EDF_SOURCES: ${{ vars.AUDIO_EDF_SOURCES }}
+      AUDIO_PROJECT: ${{ vars.AUDIO_PROJECT }}
+      AUDIO_BOARD_MACHINE: ${{ vars.AUDIO_BOARD_MACHINE }}
+      AUDIO_SDT_DIR: ${{ vars.AUDIO_SDT_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Validate required repository variables
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=0
+          if [ -z "${AUDIO_EDF_SOURCES:-}" ]; then
+            echo "error: repository variable AUDIO_EDF_SOURCES is empty (path to EDF 2026.2 env setup script or directory with settings.sh)" >&2
+            missing=1
+          fi
+          if [ -z "${AUDIO_PROJECT:-}" ]; then
+            echo "error: repository variable AUDIO_PROJECT is empty (path to prepared EDF BitBake project)" >&2
+            missing=1
+          fi
+          if [ -z "${AUDIO_BOARD_MACHINE:-}" ]; then
+            echo "error: repository variable AUDIO_BOARD_MACHINE is empty (Yocto MACHINE name)" >&2
+            missing=1
+          fi
+          if [ "$missing" -ne 0 ]; then exit 1; fi
+          test -d "$AUDIO_PROJECT" || { echo "error: AUDIO_PROJECT does not exist: $AUDIO_PROJECT" >&2; exit 1; }
+          if [ -d "$AUDIO_EDF_SOURCES" ]; then
+            if [ ! -f "$AUDIO_EDF_SOURCES/settings.sh" ] && [ ! -f "$AUDIO_EDF_SOURCES/environment-setup" ]; then
+              echo "error: AUDIO_EDF_SOURCES directory has neither settings.sh nor environment-setup: $AUDIO_EDF_SOURCES" >&2
+              exit 1
+            fi
+          elif [ ! -f "$AUDIO_EDF_SOURCES" ]; then
+            echo "error: AUDIO_EDF_SOURCES is neither a file nor a directory: $AUDIO_EDF_SOURCES" >&2
+            exit 1
+          fi
+
+      - name: Build audio-noded and stage layer files
+        shell: bash
+        run: bash scripts/build-board.sh
+
+      - name: Resolve SDT
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HARDWARE_RUN_ID: ${{ inputs.hardware_run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/sdt
+          if [ -n "${HARDWARE_RUN_ID:-}" ]; then
+            rm -rf build/sdt
+            mkdir -p build/sdt
+            gh run download "$HARDWARE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name audio-sdt --dir build/sdt
+          elif [ -z "$(ls -A build/sdt 2>/dev/null || true)" ] && [ -n "${AUDIO_SDT_DIR:-}" ] && [ -d "$AUDIO_SDT_DIR" ]; then
+            cp -a "$AUDIO_SDT_DIR/." build/sdt/
+          fi
+          if [ -z "$(ls -A build/sdt 2>/dev/null || true)" ]; then
+            echo "error: no SDT available. Set hardware_run_id to a build-hardware.yml run to download artifact audio-sdt, or provide an existing SDT in build/sdt or AUDIO_SDT_DIR." >&2
+            exit 1
+          fi
+          echo "SDT staged in build/sdt:"
+          find build/sdt -maxdepth 3 -type f | head -n 20
+
+      - name: Run EDF BitBake image build
+        shell: bash
+        run: |
+          set -eo pipefail
+          edf_env="$AUDIO_EDF_SOURCES"
+          if [ -d "$edf_env" ]; then
+            if [ -f "$edf_env/settings.sh" ]; then
+              edf_env="$edf_env/settings.sh"
+            elif [ -f "$edf_env/environment-setup" ]; then
+              edf_env="$edf_env/environment-setup"
+            else
+              echo "error: no EDF environment setup script in $AUDIO_EDF_SOURCES" >&2
+              exit 1
+            fi
+          fi
+          # Vendor EDF setup scripts are usually not set -u clean.
+          set +u
+          # shellcheck disable=SC1090
+          source "$edf_env"
+          set -u
+          cd "$AUDIO_PROJECT"
+          export MACHINE="$AUDIO_BOARD_MACHINE"
+          bitbake edf-linux-disk-image
+          MACHINE="$AUDIO_BOARD_MACHINE" bitbake packagegroup-boot-artifacts
+
+      - name: Collect image artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf build/image
+          mkdir -p build/image
+          find_latest() {
+            local pattern="$1"
+            find "$AUDIO_PROJECT" -type f -iname "$pattern" -printf '%T@ %p\n' 2>/dev/null \
+              | sort -nr | head -n 1 | cut -d' ' -f2- || true
+          }
+          wic="$(find_latest '*.wic.xz')"
+          if [ -z "$wic" ]; then
+            echo "error: no *.wic.xz found under $AUDIO_PROJECT" >&2
+            exit 1
+          fi
+          boot="$(find_latest 'boot.bin')"
+          if [ -z "$boot" ]; then
+            echo "error: no boot.bin found under $AUDIO_PROJECT" >&2
+            exit 1
+          fi
+          cp "$wic" "build/image/$(basename "$wic")"
+          cp "$boot" build/image/BOOT.BIN
+          (
+            cd build/image
+            sha256sum *.wic.xz BOOT.BIN > SHA256SUMS
+            cat SHA256SUMS
+          )
+
+      - name: Upload image artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: audio-edf-${{ github.run_number }}
+          path: build/image/
+          if-no-files-found: error
+
+      - name: Upload release assets
+        if: ${{ inputs.release_tag != '' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" --notes "Board image artifacts from workflow run ${GITHUB_RUN_ID}"
+          fi
+          gh release upload "$RELEASE_TAG" build/image/* --clobber --repo "$GITHUB_REPOSITORY"

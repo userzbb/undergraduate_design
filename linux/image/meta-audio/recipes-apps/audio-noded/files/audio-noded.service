@@ -1,0 +1,15 @@
+[Unit]
+Description=Zynq Audio Studio board daemon (audio-noded)
+Documentation=file:///usr/share/doc/audio-noded
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/audio-noded --udp :9100 --devmem /dev/mem --npu-base 0x40000000 --config /etc/audio-noded/config.json --model /usr/share/audio-noded/models/kws
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

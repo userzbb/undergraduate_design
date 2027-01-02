@@ -1,0 +1,7 @@
+{
+  "udp": ":9100",
+  "devmem": "/dev/mem",
+  "npu_base": "0x40000000",
+  "model": "/usr/share/audio-noded/models/kws",
+  "software_kws": false
+}

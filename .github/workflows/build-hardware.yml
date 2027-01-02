@@ -1,0 +1,130 @@
+name: build-hardware
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional GitHub release tag to create/update with hardware artifacts'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  hardware:
+    name: Self-hosted Vivado 2026.2 hardware build
+    # Override with repository variable AUDIO_HARDWARE_RUNNER_LABELS as a JSON
+    # array, e.g. '["self-hosted","windows","x64","vivado-2026.2"]'.
+    runs-on: ${{ fromJSON(vars.AUDIO_HARDWARE_RUNNER_LABELS || '["self-hosted","windows","x64","vivado"]') }}
+    env:
+      AUDIO_VIVADO_BIN: ${{ vars.AUDIO_VIVADO_BIN }}
+      AUDIO_SDTGEN_BIN: ${{ vars.AUDIO_SDTGEN_BIN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: XSim 3-vector gate
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'scripts/sim-npu.ps1')) {
+            Write-Error 'scripts/sim-npu.ps1 not found; the XSim gate script must exist before building hardware.'
+            exit 1
+          }
+          pwsh -NoProfile -File scripts/sim-npu.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Vivado rebuild (bitstream, XSA, reports)
+        shell: pwsh
+        run: |
+          $vivado = if ($env:AUDIO_VIVADO_BIN) { $env:AUDIO_VIVADO_BIN } else { 'vivado' }
+          $cmd = Get-Command $vivado -ErrorAction SilentlyContinue
+          if (-not $cmd) {
+            Write-Error "Vivado command '$vivado' not found. Put Vivado 2026.2 on PATH on the self-hosted runner or set the AUDIO_VIVADO_BIN repository variable."
+            exit 1
+          }
+          & $cmd.Source -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Generate SDT from XSA
+        shell: pwsh
+        run: |
+          $xsa = 'build/vivado/audio_routed.xsa'
+          if (-not (Test-Path $xsa)) {
+            Write-Error "Expected XSA not produced: $xsa"
+            exit 1
+          }
+          $sdtgen = if ($env:AUDIO_SDTGEN_BIN) { $env:AUDIO_SDTGEN_BIN } else { 'sdtgen' }
+          $cmd = Get-Command $sdtgen -ErrorAction SilentlyContinue
+          if (-not $cmd) {
+            Write-Error "SDT generator '$sdtgen' not found. Add EDF/Vitis 2026.2 sdtgen to PATH or set the AUDIO_SDTGEN_BIN repository variable."
+            exit 1
+          }
+          New-Item -ItemType Directory -Force -Path build/sdt | Out-Null
+          & $cmd.Source -xsa $xsa -dir build/sdt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path build/sdt -DestinationPath build/vivado/audio-sdt.zip -Force
+
+      - name: Verify hardware outputs
+        shell: pwsh
+        run: |
+          $required = @(
+            'build/vivado/audio_routed.xsa',
+            'build/vivado/audio.xsa',
+            'build/vivado/audio_timing.rpt',
+            'build/vivado/audio_utilization.rpt'
+          )
+          foreach ($f in $required) {
+            if (-not (Test-Path $f)) {
+              Write-Error "Missing hardware output: $f"
+              exit 1
+            }
+          }
+          if (-not (Get-ChildItem build/sdt -Recurse -File | Select-Object -First 1)) {
+            Write-Error 'SDT output directory build/sdt is empty'
+            exit 1
+          }
+
+      - name: Upload hardware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: audio-hardware-${{ github.run_number }}
+          path: |
+            build/vivado/audio_routed.xsa
+            build/vivado/audio.xsa
+            build/vivado/audio_timing.rpt
+            build/vivado/audio_utilization.rpt
+          if-no-files-found: error
+
+      - name: Upload SDT artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: audio-sdt
+          path: build/sdt
+          if-no-files-found: error
+
+      - name: Upload release assets
+        if: ${{ inputs.release_tag != '' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --title $env:RELEASE_TAG --notes "Hardware artifacts from workflow run $env:GITHUB_RUN_ID"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          gh release upload $env:RELEASE_TAG build/vivado/audio_routed.xsa build/vivado/audio.xsa build/vivado/audio_timing.rpt build/vivado/audio_utilization.rpt build/vivado/audio-sdt.zip --clobber --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
