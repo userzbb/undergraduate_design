@@ -114,3 +114,46 @@ cd C:\actions-runner-zcap
    - `release_tag`: 可选，例如 `v1.2.0`（需先创建该 Release / tag）。
 3. Ubuntu job 会下载 `zcap-sdt`，替换 `~/Projects/ax7z020-edf-2026.2/sdt-boot/`，执行 `gen-machine-conf` 重新生成 `zynq-ax7z020-zcap` 机器配置，再执行 `bitbake edf-linux-disk-image` 与 `MACHINE=zynq-ax7z020-zcap bitbake packagegroup-boot-artifacts`，上传 `zcap-edf-<run_number>` artifact（`.wic.xz`、`boot.bin`、`SHA256SUMS`），并把产物附到 `release_tag`（若填写）。
 4. 不填 `hardware_run_id` 时沿用 Ubuntu 上现有 SDT/机器配置，只重建 `.wic`/`boot.bin`。
+
+## 4. 下载 CI 产物到本地
+
+方式一：GitHub 页面 `Actions → 选择对应 workflow 的最近一次成功 run → 页面底部 Artifacts`，点击 `zcap-edf-<n>` 或 `zcap-hardware-<n>` 下载 zip 后解压。
+
+方式二：`gh` 命令行（推荐）：
+
+```bash
+# 看某个 workflow 最近几次 run（输出里的 ID 即 run ID）
+gh run list --workflow=build-image.yml --limit 5
+
+# 下载镜像构建产物到 build/release（会生成 zcap-edf-<run_number>/ 子目录）
+gh run download 53244294063 -D build/release
+
+# 下载硬件构建产物（zcap-hardware-<n> + zcap-sdt）到 build/hardware
+gh run download 53241055755 -D build/hardware
+```
+
+`gh run download` 的数字是 run ID（Actions 页面 URL 最后一段）。只知道 workflow、不想查 ID 时：
+
+```bash
+gh run list --workflow=build-image.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+```
+
+下载后的目录结构（`build/` 已被 `.gitignore` 忽略，不会污染仓库）：
+
+```text
+build/release/zcap-edf-<run_number>/
+  edf-linux-disk-image-amd-cortexa9thf-neon-common.rootfs.wic.xz
+  boot.bin
+  SHA256SUMS
+build/hardware/zcap-hardware-<run_number>/
+  zcap_routed.xsa
+  zcap.xsa
+  zcap_wrapper.bit
+  zcap_bd.tcl
+  sdt-boot.tar.gz
+  SHA256SUMS
+build/hardware/zcap-sdt/
+  sdt-boot.tar.gz
+```
+
+烧卡使用 `build/release/zcap-edf-<run_number>/...rootfs.wic.xz`，烧完把同目录 `boot.bin` 复制到卡 FAT 分区根目录并改名为 `BOOT.BIN`。
