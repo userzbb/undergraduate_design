@@ -10,6 +10,18 @@ dependencies = [
     "faster-whisper>=1.0",
 ]
 
+[project.optional-dependencies]
+# Windows GPU runtime for ctranslate2 CUDA: cuBLAS 12 + cuDNN 9 DLLs from pip
+# wheels. Install with `uv sync --project asr --extra gpu`; CPU-only installs work
+# without this extra. asr/cuda_runtime.py registers these DLL directories before
+# faster-whisper loads a CUDA model.
+gpu = [
+    # Pinned to versions with win_amd64 wheels; newer nvidia-cublas-cu12 releases
+    # (e.g. 12.9.3.13) ship no Windows wheel and break universal uv resolution.
+    "nvidia-cublas-cu12==12.9.2.10; sys_platform == 'win32'",
+    "nvidia-cudnn-cu12==9.29.0.40; sys_platform == 'win32'",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.0",
