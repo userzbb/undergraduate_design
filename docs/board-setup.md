@@ -8,8 +8,9 @@ and run `audio-noded` as a root systemd service.
 From the `build-image.yml` artifact `audio-edf-<run_number>`:
 
 - `<image>.wic.xz` — EDF root filesystem image (contains `audio-noded`,
-  `audio-noded.service`, config, static network config, and SSH key; ASR runs
-  on the PC, not on the board).
+  `audio-noded.service`, config, static network config, SSH key, and the
+  `audio_dma.ko` coherent DMA buffer kernel module auto-loaded for
+  `/dev/audio_dma`; ASR runs on the PC, not on the board).
 - `BOOT.BIN` — FSBL + bitstream + U-Boot + DTB (must be uppercase).
 - `SHA256SUMS` — hashes for the above.
 
@@ -270,16 +271,72 @@ Expected configuration:
 - Binary: `/usr/bin/audio-noded` (static linux/arm).
 - Config: `/etc/audio-noded/config.json` — defaults `udp: ":9100"`,
   `devmem: "/dev/mem"`, `pl_base: "0x40000000"`,
-  `asr_url: "http://192.168.7.1:8765"`, `asr_language: "auto"`.
+  `asr_url: "http://192.168.7.1:8765"`, `asr_language: "auto"`,
+  `dsp_hw: "auto"`, `hw_dsp_base: "0x40010000"`,
+  `hw_dma_base: "0x40020000"`, `hw_dma_dev: "/dev/audio_dma"`.
 - Unit `ExecStart`: `/usr/bin/audio-noded --udp :9100 --devmem /dev/mem
   --pl-base 0x40000000 --config /etc/audio-noded/config.json
-  --asr-url http://192.168.7.1:8765 --asr-language auto`.
+  --asr-url http://192.168.7.1:8765 --asr-language auto --dsp-hw auto
+  --hw-dsp-base 0x40010000 --hw-dma-base 0x40020000 --hw-dma-dev /dev/audio_dma`.
 - UDP: listening on port `9100` (`ss -lunp | grep 9100`).
 - PL `audio_ctrl`: `pl_ready` requires ID == `0x41554449` at `0x4000_0000`
   and VERSION == `0x0001_0000` at `0x4000_0008`; `LEDS` is at `0x4000_000C`.
   If `/dev/mem` is inaccessible or ID/VERSION mismatches, `pl_ready=0` and the
   4 LEDs are not controllable (logged truthfully); audio/DSP and ASR HTTP calls
   still continue. ASR additionally requires the PC service from section 7.
+
+### 8.1 Hardware DSP acceleration (optional, board hardware)
+
+The Go daemon can offload vocal/denoise/biquad to the PL `audio_dsp_top`
+(`0x40010000`, ID `0x48574453`, VERSION `0x0001_0000`) through Xilinx AXI DMA
+(`0x40020000`) over the kernel coherent buffer `/dev/audio_dma` (`audio_dma`
+module, 64 KB = 16 × 4 KB slots, `mmap` + `ioctl` physical address/size).
+The CPU DSP chain stays in place and is used whenever the client does not set
+CONFIG `FlagHWAccel` (`1<<4`), or when the hardware probe fails, or after any
+runtime fault.
+
+Board-side checks:
+
+```bash
+lsmod | grep audio_dma                       # module loaded (KERNEL_MODULE_AUTOLOAD)
+ls -l /dev/audio_dma                         # char device node
+dmesg | grep audio_dma                       # "audio_dma ready: phys=0x... size=65536 ..."
+journalctl -u audio-noded -b | grep -i "HW DSP"
+# expect: "HW DSP ready: id=0x48574453 version=0x00010000 caps=0x... (dsp_base=0x40010000 dma_base=0x40020000 dev=/dev/audio_dma via /dev/mem)"
+# or:     "HW DSP unavailable: ...; using CPU DSP (hw_ready=0)" / "HW DSP not ready: ..."
+```
+
+Flags: `--dsp-hw auto|off` (default `auto`; `off` never touches hardware),
+`--hw-dsp-base 0x40010000`, `--hw-dma-base 0x40020000`,
+`--hw-dma-dev /dev/audio_dma` (also `dsp_hw`, `hw_dsp_base`, `hw_dma_base`,
+`hw_dma_dev` in `config.json`). `--dsp-hw auto` probes once at startup; a
+faulted device is re-probed when a new session/config asks for HW accel.
+
+Protocol status flags: `FlagHWReady` (STATUS bit 8) = probe OK and device not
+faulted; `FlagHWActive` (STATUS bit 9) = current stream processed by hardware.
+
+Fallback behaviour (transparent to playback):
+
+- Probe/ID/VERSION mismatch or `/dev/audio_dma` missing → CPU DSP,
+  `hw_ready=0`, `hw_active=0`; CONFIG with `HWAccel` still ACK OK.
+- DMA timeout/error, `audio_dsp` overflow sticky bit, status error, or
+  `HWAccel` cleared mid-stream → the daemon logs
+  `hw dsp fallback to CPU: ...`, clears `hw_active` (and `hw_ready` if the
+  device faulted), restarts the CPU chain for the next block and keeps sending
+  audio blocks with the same sequence numbers. If denoise was active, CPU noise
+  learning restarts automatically (about 1 s); LED attention shows until done.
+  Audio is never blocked.
+- Fixed 512-frame algorithmic latency matches the CPU STFT path
+  (`out[f] = proc(in[f-512])`); no extra buffering in the daemon.
+- LED2 ("processing") already lights for enabled EQ/vocal/denoise (and thus
+  covers hardware processing); `audio_ctrl` at `0x40000000` is unchanged.
+- ASR: the optional hardware ASR-tap context is not used. With `VocalEnabled`
+  the ASR tap is fed from the main hardware output (mono, post-EQ). The
+  `ASRVocalSource && !VocalEnabled` edge case keeps the CPU STFT vocal path
+  for ASR only. Raw ASR tap (`ASRVocalSource` clear) is unaffected.
+
+See `docs/hw-dsp-sw.md` for the register/DMA details, module recipe/compile
+status and assumptions that still need a real-board check.
 
 ## 9. Development SCP deploy vs final image
 

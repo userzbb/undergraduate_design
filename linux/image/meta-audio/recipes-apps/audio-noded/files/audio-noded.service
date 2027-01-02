@@ -7,7 +7,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=root
-ExecStart=/usr/bin/audio-noded --udp :9100 --devmem /dev/mem --pl-base 0x40000000 --config /etc/audio-noded/config.json --asr-url http://192.168.7.1:8765 --asr-language auto
+ExecStart=/usr/bin/audio-noded --udp :9100 --devmem /dev/mem --pl-base 0x40000000 --config /etc/audio-noded/config.json --asr-url http://192.168.7.1:8765 --asr-language auto --dsp-hw auto --hw-dsp-base 0x40010000 --hw-dma-base 0x40020000 --hw-dma-dev /dev/audio_dma
 Restart=always
 RestartSec=1
 

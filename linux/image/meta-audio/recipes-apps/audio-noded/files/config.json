@@ -3,5 +3,9 @@
   "devmem": "/dev/mem",
   "pl_base": "0x40000000",
   "asr_url": "http://192.168.7.1:8765",
-  "asr_language": "auto"
+  "asr_language": "auto",
+  "dsp_hw": "auto",
+  "hw_dsp_base": "0x40010000",
+  "hw_dma_base": "0x40020000",
+  "hw_dma_dev": "/dev/audio_dma"
 }

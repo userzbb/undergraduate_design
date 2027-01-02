@@ -19,6 +19,7 @@ import (
 
 	"github.com/userzbb/undergraduate_design/internal/asr"
 	"github.com/userzbb/undergraduate_design/internal/board"
+	"github.com/userzbb/undergraduate_design/internal/hwdsp"
 	"github.com/userzbb/undergraduate_design/internal/pl"
 )
 
@@ -60,6 +61,10 @@ type fileConfig struct {
 	PLBase      flexUint64 `json:"pl_base"`
 	ASRURL      string     `json:"asr_url"`
 	ASRLanguage string     `json:"asr_language"`
+	DSPHW       string     `json:"dsp_hw"`
+	HWDSPBase   flexUint64 `json:"hw_dsp_base"`
+	HWDMABase   flexUint64 `json:"hw_dma_base"`
+	HWDMADev    string     `json:"hw_dma_dev"`
 }
 
 type options struct {
@@ -69,6 +74,10 @@ type options struct {
 	configPath  string
 	asrURL      string
 	asrLanguage string
+	dspHW       string
+	hwDSPBase   uint64
+	hwDMABase   uint64
+	hwDMADev    string
 }
 
 func loadFileConfig(path string, logf func(string, ...any)) (fileConfig, bool) {
@@ -101,6 +110,10 @@ func main() {
 	flag.StringVar(&opts.configPath, "config", "/etc/audio-noded/config.json", "optional JSON config file")
 	flag.StringVar(&opts.asrURL, "asr-url", "", "PC local ASR service base URL (empty disables ASR), e.g. http://192.168.7.1:8765")
 	flag.StringVar(&opts.asrLanguage, "asr-language", "auto", "ASR language: auto|zh|en")
+	flag.StringVar(&opts.dspHW, "dsp-hw", "auto", "hardware DSP acceleration: auto|off (auto probes /dev/audio_dma + audio_dsp + axi_dma once)")
+	flag.Uint64Var(&opts.hwDSPBase, "hw-dsp-base", hwdsp.DefaultDSPBase, "PL audio_dsp AXI4-Lite base address (e.g. 0x40010000)")
+	flag.Uint64Var(&opts.hwDMABase, "hw-dma-base", hwdsp.DefaultDMABase, "PL AXI DMA register base address (e.g. 0x40020000)")
+	flag.StringVar(&opts.hwDMADev, "hw-dma-dev", hwdsp.DefaultDMADev, "coherent DMA buffer char device (/dev/audio_dma)")
 	// Deprecated architecture-A flags: accepted and ignored so old service
 	// invocations do not fail.
 	var ignoreSoftwareKWS bool
@@ -128,10 +141,26 @@ func main() {
 		if !setFlags["asr-language"] && fc.ASRLanguage != "" {
 			opts.asrLanguage = fc.ASRLanguage
 		}
+		if !setFlags["dsp-hw"] && fc.DSPHW != "" {
+			opts.dspHW = fc.DSPHW
+		}
+		if !setFlags["hw-dsp-base"] && fc.HWDSPBase.set {
+			opts.hwDSPBase = fc.HWDSPBase.value
+		}
+		if !setFlags["hw-dma-base"] && fc.HWDMABase.set {
+			opts.hwDMABase = fc.HWDMABase.value
+		}
+		if !setFlags["hw-dma-dev"] && fc.HWDMADev != "" {
+			opts.hwDMADev = fc.HWDMADev
+		}
 	}
 
 	if !asr.ValidLanguage(opts.asrLanguage) {
 		logf("invalid --asr-language %q (want auto|zh|en)", opts.asrLanguage)
+		os.Exit(2)
+	}
+	if opts.dspHW != "auto" && opts.dspHW != "off" {
+		logf("invalid --dsp-hw %q (want auto|off)", opts.dspHW)
 		os.Exit(2)
 	}
 
@@ -155,6 +184,34 @@ func main() {
 		}()
 	}
 
+	// Hardware DSP accelerator: probe /dev/audio_dma + /dev/mem audio_dsp /
+	// axi_dma once at startup. Any failure is non-fatal: the daemon keeps the
+	// CPU DSP chain and reports hw_ready=0 (CONFIG HWAccel still gets ACK OK).
+	var hwBackend hwdsp.Backend
+	if opts.dspHW == "auto" {
+		hwDev, err := hwdsp.OpenDevice(opts.devmem, opts.hwDSPBase, opts.hwDMABase, opts.hwDMADev)
+		if err != nil {
+			logf("HW DSP unavailable: %v; using CPU DSP (hw_ready=0)", err)
+		} else {
+			hwBackend = hwDev
+			if hwDev.Ready() {
+				logf("HW DSP ready: id=0x%08x version=0x%08x caps=0x%x (dsp_base=0x%x dma_base=0x%x dev=%s via %s)",
+					hwDev.ID(), hwDev.Version(), hwDev.Capabilities(),
+					opts.hwDSPBase, opts.hwDMABase, opts.hwDMADev, opts.devmem)
+			} else {
+				logf("HW DSP not ready: id=0x%08x version=0x%08x (want id=0x%08x version=0x%08x); using CPU DSP (hw_ready=0)",
+					hwDev.ID(), hwDev.Version(), hwdsp.ExpectedID, hwdsp.ExpectedVersion)
+			}
+			defer func() {
+				if err := hwDev.Close(); err != nil {
+					logf("HW DSP close: %v", err)
+				}
+			}()
+		}
+	} else {
+		logf("HW DSP disabled (--dsp-hw off); using CPU DSP")
+	}
+
 	asrClient, err := asr.NewClient(opts.asrURL, opts.asrLanguage, asr.DefaultTimeout)
 	if err != nil {
 		logf("ASR config invalid: %v; ASR disabled", err)
@@ -168,6 +225,7 @@ func main() {
 	srv := board.New(board.Options{
 		Address: opts.udpAddr,
 		PL:      plDev,
+		HW:      hwBackend,
 		ASR:     asrClient,
 		Logger:  logger,
 	})

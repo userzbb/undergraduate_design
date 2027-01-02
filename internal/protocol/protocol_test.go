@@ -176,6 +176,63 @@ func TestConfigValidation(t *testing.T) {
 	}
 }
 
+func TestConfigHWAccelFlagRoundTrip(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.HWAccel = true
+	cfg.VocalEnabled = true
+	cfg.Stages = []Stage{{Enabled: true, Type: StageHighpass, FcHz: 120, Q: 0.707, GainDB: 0}}
+	payload, err := EncodeConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload[2]&FlagHWAccel == 0 {
+		t.Fatalf("flags=0x%02x missing FlagHWAccel", payload[2])
+	}
+	got, err := DecodeConfig(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.HWAccel || got.Flags() != cfg.Flags() {
+		t.Fatalf("decoded HWAccel=%v flags=0x%02x want 0x%02x", got.HWAccel, got.Flags(), cfg.Flags())
+	}
+	// Backward compatibility: old client payload (no HW bit) decodes with HWAccel=false.
+	old, err := EncodeConfig(DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old[2] = 0
+	gotOld, err := DecodeConfig(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotOld.HWAccel {
+		t.Fatal("legacy config decoded with HWAccel=true")
+	}
+	// Unknown flag bits are still rejected.
+	bad := append([]byte(nil), payload...)
+	bad[2] |= 0x80
+	if _, err := DecodeConfig(bad); err == nil {
+		t.Fatal("unknown config flag bit accepted")
+	}
+}
+
+func TestStatusHWFlags(t *testing.T) {
+	s := Status{Flags: FlagHWReady | FlagHWActive}
+	got, err := DecodeStatus(EncodeStatus(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Flags != s.Flags {
+		t.Fatalf("flags=0x%x want 0x%x", got.Flags, s.Flags)
+	}
+	if !got.HasFlag(FlagHWReady) || !got.HasFlag(FlagHWActive) {
+		t.Fatal("HW status flag helpers wrong")
+	}
+	if FlagHWReady == FlagPLReady || FlagHWActive != FlagHWReady<<1 {
+		t.Fatalf("HW flag bit positions: ready=0x%x active=0x%x", FlagHWReady, FlagHWActive)
+	}
+}
+
 func TestDecodeConfigRejectsMalformed(t *testing.T) {
 	valid, err := EncodeConfig(DefaultConfig())
 	if err != nil {

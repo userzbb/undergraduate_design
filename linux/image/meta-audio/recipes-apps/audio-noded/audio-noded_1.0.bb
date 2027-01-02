@@ -28,6 +28,11 @@ AUDIO_NODED_BIN ?= "${THISDIR}/files/audio-noded"
 SYSTEMD_SERVICE:${PN} = "audio-noded.service"
 SYSTEMD_AUTO_ENABLE:${PN} = "enable"
 
+# Hardware DSP acceleration needs the audio_dma coherent DMA buffer module
+# (/dev/audio_dma). Optional at runtime: audio-noded falls back to CPU DSP when
+# the device node is missing, so only recommend the module package.
+RRECOMMENDS:${PN} += "audio-dma"
+
 # The prebuilt Go binary is already static; do not strip or debug-split it.
 INHIBIT_PACKAGE_STRIP = "1"
 INHIBIT_PACKAGE_DEBUG_SPLIT = "1"

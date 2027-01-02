@@ -18,7 +18,11 @@ const (
 	FlagDenoise        uint8 = 1 << 1
 	FlagASR            uint8 = 1 << 2
 	FlagASRVocalSource uint8 = 1 << 3
-	flagMask           uint8 = FlagVocal | FlagDenoise | FlagASR | FlagASRVocalSource
+	// FlagHWAccel requests board hardware DSP acceleration (AXI DMA +
+	// audio_dsp). Backward compatible: old boards ignore the bit and old
+	// clients leave it clear (CPU DSP).
+	FlagHWAccel uint8 = 1 << 4
+	flagMask    uint8 = FlagVocal | FlagDenoise | FlagASR | FlagASRVocalSource | FlagHWAccel
 )
 
 type StageType uint8
@@ -69,6 +73,7 @@ type Config struct {
 	DenoiseEnabled  bool
 	ASREnabled      bool
 	ASRVocalSource  bool
+	HWAccel         bool
 	DenoiseStrength uint8
 	NoiseLearn      bool
 	Stages          []Stage
@@ -91,6 +96,9 @@ func (c Config) Flags() uint8 {
 	}
 	if c.ASRVocalSource {
 		f |= FlagASRVocalSource
+	}
+	if c.HWAccel {
+		f |= FlagHWAccel
 	}
 	return f
 }
@@ -168,6 +176,7 @@ func DecodeConfig(payload []byte) (Config, error) {
 	c.DenoiseEnabled = flags&FlagDenoise != 0
 	c.ASREnabled = flags&FlagASR != 0
 	c.ASRVocalSource = flags&FlagASRVocalSource != 0
+	c.HWAccel = flags&FlagHWAccel != 0
 	n := int(payload[3])
 	if n > MaxStages {
 		return Config{}, fmt.Errorf("%w: %d", ErrBadStages, n)
