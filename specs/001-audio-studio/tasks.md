@@ -65,7 +65,7 @@
 - [x] T042 [US4] `hardware/bd/rebuild.tcl` Vivado 2026.2: PS7 + AXI interconnect + `audio_ctrl @0x40000000`; bitstream/XSA/timing/utilization (WNS +4.283 ns, WHS +0.098 ns).
 - [x] T043 [US4] Yocto layer `linux/image/meta-audio`: `audio-noded` recipe/service, static IP 192.168.7.2/24, SSH public key, config, PHY-3 dtsi; no models/NPU.
 - [x] T044 [US4] Update `specs`/docs/README for final B architecture and LED map; ensure no stale KWS/NPU in requirements.
-- [ ] T045 [US4] Generate SDT from `audio_routed.xsa` + `audio-board.dtsi`, gen-machine-conf, add layer to Ubuntu EDF project; build `.wic.xz` + `BOOT.BIN` + `SHA256SUMS`.
+- [x] T045 [US4] Generate SDT from `audio_routed.xsa` + `audio-board.dtsi`, gen-machine-conf, add layer to Ubuntu EDF project; build `.wic.xz` + `BOOT.BIN` + `SHA256SUMS` (self-hosted `build-image` run `53302598161`, artifact `audio-edf-8`, sha256 verified via `make download-image`).
 - [ ] T046 [US4] Flash SD, boot board, verify serial/U-Boot/Linux, static IP/SSH, `/dev/mem` audio_ctrl and LED 16 combos; record evidence.
 - [ ] T047 [US4] Real board validation: LED states, UDP stream, board-mode local ASR (zh/en), spectrum, long-run/latency; compare board vs local audio quality.
 

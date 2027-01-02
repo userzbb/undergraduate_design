@@ -66,7 +66,10 @@ dispatching the image workflow.
 ### 2.4 PL build and simulation
 
 ```powershell
-pwsh -NoProfile -File scripts/sim-pl.ps1                  # XSim gate, requires TEST_PASS
+make sim                                                  # XSim gate, requires TEST_PASS
+make pl                                                   # Vivado project in build/vivado + bitstream/XSA
+# direct equivalents:
+pwsh -NoProfile -File scripts/sim-pl.ps1
 vivado -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream
 ```
 
@@ -141,6 +144,9 @@ Useful facts:
   `AUDIO_IMAGE_RUNNER_LABELS` must match).
 - `go` is **not** installed on the VM; `build-image.yml` uses
   `actions/setup-go@v5`, which installs Go into the runner job.
+- `gh` is installed on the VM (`apt-get install gh`, 2.45.0) because the
+  workflow's SDT step calls `gh run download`; the runner had no `gh` until
+  2027-01-02 and the first `build-image` dispatch failed with exit 127 there.
 - BitBake runs as the runner's user without extra AppArmor wrapping; the old
   zcap workflow's `aa-exec -p zcap-edf-bitbake` wrapper is not needed.
 

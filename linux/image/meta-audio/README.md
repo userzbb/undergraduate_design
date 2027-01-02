@@ -5,8 +5,8 @@ drivers, or image files are included.
 
 ## Contents
 
-- `conf/layer.conf` — collection `audio`, priority 10, scarthgap-style
-  `LAYERSERIES_COMPAT` (`scarthgap styhead walnascar whinlatter`).
+- `conf/layer.conf` — collection `audio`, priority 10,
+  `LAYERSERIES_COMPAT_audio = "wrynose"` (EDF 2026.2 core series).
 - `recipes-apps/audio-noded/audio-noded_1.0.bb` — installs the prebuilt static
   `audio-noded` binary, systemd unit (enabled), `/etc/audio-noded/config.json`,
   `/etc/systemd/network/10-eth0-static.network` (192.168.7.2/24), and
@@ -22,9 +22,10 @@ No model or firmware blobs are staged into this layer.
 
 ## Assumptions (verify on the EDF runner)
 
-- EDF 2026.2 provides a scarthgap-style Yocto series. If BitBake warns about
-  `LAYERSERIES_COMPAT`, set the exact `LAYERSERIES_CORENAMES` in
-  `conf/layer.conf`.
+- EDF 2026.2 reports `LAYERSERIES_CORENAMES = "wrynose"`; if the release
+  changes it, set the exact value in `conf/layer.conf`.
+- Text assets (`file://` entries in `SRC_URI`) are installed from
+  `${UNPACKDIR}`; EDF 2026.2 rejects `S = "${WORKDIR}"`.
 - The image provides the `amd-edf` user with uid/gid 1000 and runs
   `systemd-networkd` (needed for `10-eth0-static.network`). Override
   `AUDIO_SSH_USER`, `AUDIO_SSH_UID`, `AUDIO_SSH_GID` in `local.conf` if the
@@ -33,6 +34,10 @@ No model or firmware blobs are staged into this layer.
   config was generated from the hardware workflow's SDT via `gen-machine-conf`.
 - `audio-noded` is built outside BitBake by `scripts/build-board.sh`; the
   recipe never compiles Go and fails clearly if the binary is missing.
+- The image runner (`zior`) needs `gh` on `PATH` for `hardware_run_id`
+  artifact downloads (`apt-get install gh`). `build-image.yml` sources
+  `AUDIO_EDF_SOURCES` (`audio-init.sh`) which rsyncs `linux/` into the stable
+  layer path before BitBake; see `docs/build-env.md`.
 - The PC local ASR service (`asr/`) is started separately on the PC at
   `http://192.168.7.1:8765` (TCP 8765); see `docs/board-setup.md`.
 

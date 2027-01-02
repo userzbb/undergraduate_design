@@ -283,7 +283,8 @@ Expected configuration:
 
 ## 9. Development SCP deploy vs final image
 
-`scripts/deploy-board.ps1` is for **development only**:
+`scripts/deploy-board.ps1` is for **development only** (or `make deploy`,
+which passes `BOARD`, `BOARD_USER`, `NODED_BIN`, `DEPLOY_ARGS`):
 
 ```powershell
 scripts/deploy-board.ps1 -Board 192.168.7.2 -User amd-edf -Binary dist/audio-noded

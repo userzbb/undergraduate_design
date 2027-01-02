@@ -48,24 +48,66 @@
 
 ## 快速开始
 
-### 客户端构建与测试
+要求：Go 1.24+、Node/npm、Wails v2、WebView2（Win11 自带）、NSIS（仅安装包）、ffmpeg（多格式解码）、`uv`（本机 ASR 服务）、PowerShell 7（脚本）、GNU `make` 与 `gh`（Make 目标）。
+
+### Make 快捷命令
+
+根目录 `Makefile` 统一封装 `scripts/` 下的构建/测试/上板脚本和 CI 产物下载：
+
+```bash
+make help          # 列出全部目标
+make build         # Windows 客户端 + audio-e2e（scripts/build.ps1）
+make verify        # Go 测试 + 前端构建（scripts/verify.ps1）
+make pl            # Vivado 一键建工程到 build/vivado 并综合/实现/出 bitstream+XSA（= make vivado）
+make sim           # PL audio_ctrl XSim 门禁（scripts/sim-pl.ps1，要求 TEST_PASS）
+make build-board   # 交叉编译 audio-noded（linux/arm）并暂存进 meta-audio layer
+make deploy        # 开发部署 audio-noded 到板卡并重启服务（scripts/deploy-board.ps1）
+make e2e           # 板卡 UDP 验收（scripts/e2e-board.ps1，结果写 artifacts/acceptance/）
+make verify-sim    # verify + XSim
+make verify-board  # verify + 上板验收
+make clean         # 删除全部本地构建产物（build/、dist/、Wails 输出、暂存的 audio-noded）
+make clean-image   # 只删某个产物：clean-client / clean-hardware / clean-image / clean-sim / clean-pl / clean-dist / clean-wails / clean-board
+```
+
+可覆盖变量：`BOARD=192.168.7.2`、`BOARD_USER=amd-edf`、`NODED_BIN=dist/audio-noded`、`PRESET=bypass`、`DEPLOY_ARGS=`、`E2E_ARGS=`（透传脚本参数）、`PWSH=`、`VIVADO=`（默认 `vivado`）。
+
+### 如何运行项目
+
+1. **启动本机 ASR 服务（可选，字幕需要）**：客户端 `ASR 设置` 里选 `asr/` 文件夹后打开开关；或手动：
+   `cd asr && uv run --frozen --extra gpu python server.py --host 0.0.0.0 --port 8765`。
+   服务不可用不阻塞播放/EQ/降噪/频谱，只在字幕卡片提示。
+2. **运行客户端**：先 `make build`，再启动 `cmd/audio-link/build/bin/audio-link.exe`。
+   - **本地模式**：不需要板卡；选音频文件即可播放并使用滤波/人声/降噪/频谱/字幕。
+   - **板卡模式**：板子 `192.168.7.2`，PC 网卡设 `192.168.7.1/24` 直连；板端 `audio-noded` 通过 `--asr-url http://192.168.7.1:8765` 调用 PC 的 ASR 服务。
+3. **板端运行（二选一）**：
+   - 正式镜像：烧录 `*.wic.xz` + 大写 `BOOT.BIN`（SW1=OFF/OFF），见 `docs/board-setup.md`。
+   - 开发部署：`make build-board && make deploy` 把 `/usr/bin/audio-noded` 更新到已启动的板子并重启服务。
+4. **上板验收**：`make e2e`；结果 JSON/WAV 写入 `artifacts/acceptance/`。
+
+### 下载 CI 云端产物（幂等）
+
+`make download*` 自动下载 `main` 上最新一次成功构建的产物，下载前先删除对应旧目录：
+
+```bash
+make download          # client + hardware + image
+make download-client   # build/client/：audio-link.exe、audio-link-amd64-installer.exe
+make download-hardware # build/hardware/audio-hardware-<n>/、build/hardware/audio-sdt/
+make download-image    # build/image/：*.wic.xz、BOOT.BIN、SHA256SUMS（自动 sha256sum -c 校验）
+```
+
+### 手动构建与测试（不用 Make）
 
 ```powershell
+# 客户端（等价 scripts/build.ps1）
 cd frontend
 npm ci
 npm run build
-
 cd ../cmd/audio-link
 wails build -platform windows/amd64 -nsis
+
+# 板端守护进程（等价 scripts/build-board.sh）
+bash scripts/build-board.sh
 ```
-
-产物：
-- `cmd/audio-link/build/bin/audio-link.exe`
-- `cmd/audio-link/build/bin/audio-link-amd64-installer.exe`
-
-要求：Go 1.24+、Node/npm、Wails v2、WebView2（Win11 自带）、NSIS（仅安装包）、ffmpeg（多格式解码）、`uv`（本机 ASR 服务）。
-
-### 测试
 
 ```bash
 go test ./...              # 202 个 Go 测试，12 包
@@ -74,25 +116,23 @@ cd frontend && npm run build
 cd ../asr && uv run --frozen pytest -q   # 84 个 ASR 测试
 ```
 
-### 运行
-
-1. 启动本机 ASR 服务（客户端 `ASR 设置` 里选 `asr/` 文件夹后点开关；或手动：
-   `cd asr && uv run --frozen --extra gpu python server.py --host 0.0.0.0 --port 8765`）。
-2. 运行 `audio-link.exe`，选择 **本地模式**（不需要板子）或 **板卡模式**。
-3. 板卡模式：板子 `192.168.7.2`，PC 直连 `192.168.7.1/24`，板端 `audio-noded` 已带 `--asr-url http://192.168.7.1:8765`；客户端选择音频文件并播放。
+产物：
+- `cmd/audio-link/build/bin/audio-link.exe`
+- `cmd/audio-link/build/bin/audio-link-amd64-installer.exe`
+- `dist/audio-e2e.exe`（`scripts/build.ps1`）
 
 更详细内容见：
 
 - `specs/001-audio-studio/quickstart.md`
 - `docs/build-env.md`（Win11 / Ubuntu EDF 两端的工具链、环境配置、Runner 启动与仓库变量）
-- `docs/ci.md`（CI、Runner、通用下载命令，不写死 run ID）
+- `docs/ci.md`（CI、Runner、产物下载命令）
 - `docs/board-setup.md`（板卡接线、PHY、LED、镜像）
 - `docs/pl.md`（PL 寄存器、引脚、重建/仿真）
 - `specs/001-audio-studio/`（Spec Kit 规格/计划/任务/契约）
 
 ## 板端镜像
 
-当前状态：`audio_routed.xsa`、PL 仿真/Vivado 实现已完成；**`.wic.xz` + `BOOT.BIN` 尚未构建、尚未烧卡上板验证**。
+当前状态：`audio_routed.xsa`、PL 仿真/Vivado 实现已完成；`.wic.xz` + `BOOT.BIN` 已由自托管 `build-image` 构建并上传（`make download-image` 可取到 `build/image/`，含 `SHA256SUMS`）；**尚未烧卡上板验证**。
 
 流程：新 XSA → SDT（含 PHY-3 dtsi）→ `gen-machine-conf` → `meta-audio` layer → EDF BitBake 生成 `.wic.xz` 与 `BOOT.BIN`；`BOOT.BIN` 大写放 SD FAT 根目录，SW1=OFF/OFF。
 

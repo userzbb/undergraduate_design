@@ -2,7 +2,24 @@ name: ci
 
 on:
   push:
+    paths-ignore:
+      - 'docs/**'
+      - 'specs/**'
+      - 'README.md'
+      - 'Makefile'
+      - 'hardware/**'
+      - 'linux/**'
+      - 'scripts/**'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - 'specs/**'
+      - 'README.md'
+      - 'Makefile'
+      - 'hardware/**'
+      - 'linux/**'
+      - 'scripts/**'
+  workflow_dispatch:
 
 permissions:
   contents: read

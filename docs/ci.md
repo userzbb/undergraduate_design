@@ -14,7 +14,7 @@ is recorded in `docs/build-env.md`.
 
 | Workflow | Trigger | Runner | Tooling | Artifacts | When to run |
 |---|---|---|---|---|---|
-| `.github/workflows/ci.yml` | `push`, `pull_request` | `ubuntu-latest` + `windows-latest` (GitHub-hosted) | Go, Node/npm, Wails CLI, NSIS | `audio-link-windows` (`audio-link.exe`, `audio-link-amd64-installer.exe`) | Every push/PR; always safe |
+| `.github/workflows/ci.yml` | `push`, `pull_request` (skipped when only paths under `docs/`, `specs/`, `README.md`, `Makefile`, `hardware/`, `linux/`, `scripts/` change), `workflow_dispatch` | `ubuntu-latest` + `windows-latest` (GitHub-hosted) | Go, Node/npm, Wails CLI, NSIS | `audio-link-windows` (`audio-link.exe`, `audio-link-amd64-installer.exe`) | Code changes under `cmd/`, `internal/`, `asr/`, `frontend/`, `go.mod`; docs/PL/layer/script-only pushes stay quiet |
 | `.github/workflows/release-client.yml` | tag `v*` or `workflow_dispatch` | `windows-latest` (GitHub-hosted) | Go, Node/npm, Wails CLI, NSIS | GitHub Release assets (`audio-link-windows-amd64.exe`, `audio-link-windows-amd64-installer.exe`, `SHA256SUMS.txt`) | Publish a Windows client release |
 | `.github/workflows/build-hardware.yml` | `workflow_dispatch` | Self-hosted Windows x64 | Vivado 2026.2, XSim, `sdtgen`, PowerShell 7, Go, Python | `audio-hardware-<run_number>` (`audio_routed.xsa`, `audio.xsa`, `audio_timing.rpt`, `audio_utilization.rpt`), `audio-sdt` (SDT directory) | Only RTL (`audio_ctrl`) / BD / XDC / 4-LED / DTS / PHY / bitstream changes |
 | `.github/workflows/build-image.yml` | `workflow_dispatch` | Self-hosted Ubuntu x64 | Go, AMD EDF 2026.2 (BitBake), `gh` | `audio-edf-<run_number>` (`.wic.xz`, `BOOT.BIN`, `SHA256SUMS`) | Software, `audio-noded` ASR client/config, layer, systemd, network, or DTS/machine changes |
@@ -87,8 +87,9 @@ Suggested labels: `self-hosted`, `linux`, `x64`, `edf` (override with
 Install and prepare:
 
 1. GitHub self-hosted runner service with matching labels.
-2. Git, `gh`, Go (the workflow also uses `actions/setup-go`), and network
-   access to GitHub.
+2. Git, `gh` (used by the SDT download and release-upload steps; must be on
+   `PATH`), and network access to GitHub. Go is installed by
+   `actions/setup-go@v5` inside the job.
 3. AMD EDF 2026.2 installed; provide the environment initialisation script
    through `AUDIO_EDF_SOURCES` (a script path that can be `source`d, or a
    directory containing `settings.sh` or `environment-setup`).
@@ -166,6 +167,24 @@ ID or run number into scripts or docs. With `-n <artifact>`, files are extracted
 directly into `-D <dir>`; without `-n`, each artifact gets its own subdirectory
 named after the artifact.
 
+### Makefile shortcuts (idempotent)
+
+`make` downloads the newest successful run of each workflow on `main`, wipes
+the destination directory first, and (for the image) verifies `SHA256SUMS`:
+
+| Target | Source workflow | Destination |
+|---|---|---|
+| `make download` | all three below | `build/{client,hardware,image}` |
+| `make download-client` | `ci.yml` (hosted) | `build/client/` (`audio-link.exe`, `audio-link-amd64-installer.exe`) |
+| `make download-hardware` | `build-hardware.yml` | `build/hardware/audio-hardware-<run_number>/`, `build/hardware/audio-sdt/` |
+| `make download-image` | `build-image.yml` | `build/image/` (`*.wic.xz`, `BOOT.BIN`, `SHA256SUMS`) |
+| `make clean` | — | removes `build/`, `dist/`, Wails output, staged `audio-noded` |
+| `make clean-<part>` | — | removes one part only: `clean-client`, `clean-hardware`, `clean-image`, `clean-sim`, `clean-pl`, `clean-dist`, `clean-wails`, `clean-board` |
+
+Re-running a target deletes the previous download first, so old artifacts never
+mix with new ones. Needs `gh` (and GNU `make`) on the host; override
+`GH=`, `BUILD_DIR=`, `BRANCH=` if needed.
+
 PowerShell (Windows):
 
 ```powershell
@@ -207,8 +226,10 @@ gh release download "$tag" -D build/release
   directly).
 - `build-hardware.yml` downloads `build/hardware/audio-hardware-<run_number>/`
   and `build/hardware/audio-sdt/`.
-- `build-image.yml` downloads `build/image/audio-edf-<run_number>/` containing
-  `.wic.xz`, `BOOT.BIN`, and `SHA256SUMS`.
+- `make download-image` extracts the single `audio-edf-<run_number>` artifact
+  directly into `build/image/` (`.wic.xz`, `BOOT.BIN`, `SHA256SUMS`); the raw
+  bash `gh run download "$img" -D build/image` without `--name` nests it under
+  `build/image/audio-edf-<run_number>/` instead.
 - Workflow artifacts expire under GitHub's retention policy; published
   Releases are permanent and are the recommended source for flashing.
 

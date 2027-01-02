@@ -57,7 +57,13 @@ PL clock is PS7 `FCLK_CLK0`, generated and constrained inside the block design.
 ## Build
 
 ```powershell
-# From the repository root (Vivado 2026.2 on PATH or AUDIO_VIVADO_BIN set):
+# From the repository root (Vivado 2026.2 on PATH):
+make pl          # = make vivado; creates build/vivado/ project and runs the full flow
+```
+
+Equivalent direct command (override the executable with `make pl VIVADO=<path>`):
+
+```powershell
 vivado -mode batch -source hardware/bd/rebuild.tcl -tclargs --bitstream
 ```
 
