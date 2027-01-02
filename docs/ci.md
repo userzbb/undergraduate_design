@@ -10,7 +10,7 @@
 
 ## 2. 自托管 runner：构建 `.wic` 与 `boot.bin`
 
-`.github/workflows/build-image.yml` 只能在装有 Vivado/EDF 的 Ubuntu 构建机上运行，runner 需要以下标签：
+`.github/workflows/build-image.yml` 在已初始化 AMD EDF 2026.2 的 Ubuntu 构建机上运行，**不需要 Vivado**（硬件 SDT 由 Windows 硬件 workflow 的 `zcap-sdt` artifact 提供，或复用 Ubuntu 上已有 `sdt-boot`）。runner 需要以下标签：
 
 ```text
 self-hosted, linux, x64, zcap-edf
@@ -74,7 +74,7 @@ GitHub 仓库 **Actions → Build EDF image (self-hosted) → Run workflow**：
 - `ref`：可选，分支/标签/SHA；留空使用所选分支。
 - `release_tag`：可选，已有 Release 的 tag；留空只上传 artifact。
 
-注意：runner 必须已开机且 `VCU`/VM 电源、Vivado 许可证、EDF 下载缓存可用；同机 `bitbake` 默认按仓库串行执行（`concurrency` 已在 workflow 中限制同一 ref）。
+注意：runner 所在 VM 必须开机、EDF 下载缓存（`downloads/`）与 `sstate-cache` 可用；同机 `bitbake` 默认按仓库串行执行（`concurrency` 已在 workflow 中限制同一 ref）。
 
 ## 3. Windows 自托管 runner：Vivado bitstream / XSA
 
