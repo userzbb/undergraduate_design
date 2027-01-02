@@ -90,18 +90,24 @@ def test_create_backend_dispatch():
     w = create_backend("whisper", model="base", device="cpu", compute_type="int8")
     assert isinstance(w, WhisperBackend)
     assert w.model_name == "base"
+    default = create_backend()
+    assert isinstance(default, WhisperBackend)
+    assert default.model_name == "large-v3"
+    assert default.device_cfg == "auto"
+    assert default.beam_size == 5
     with pytest.raises(ValueError):
         create_backend("unknown")
 
 
 def test_settings_defaults_and_env():
     s = Settings.from_env({})
-    assert s.model == "small"
+    assert s.model == "large-v3"
     assert s.device == "auto"
     assert s.compute_type is None
     assert s.engine == "whisper"
     assert s.host == "0.0.0.0"
     assert s.port == 8765
+    assert s.beam_size == 5
 
     s2 = Settings.from_env(
         {

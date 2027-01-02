@@ -6,12 +6,16 @@ import os
 from dataclasses import asdict, dataclass
 from typing import Mapping
 
-DEFAULT_MODEL = "small"
+# Defaults tuned on an RTX 4060 Laptop 8 GB (see asr/README.md benchmark table):
+# large-v3 + float16 on CUDA gave the best Chinese/English quality and fit in
+# ~6.0 GB peak used VRAM; beam 5 costs ~6-18% extra latency over beam 1.
+# CPU-only installs should override with ASR_MODEL=small or base (+ ASR_DEVICE=cpu).
+DEFAULT_MODEL = "large-v3"
 DEFAULT_DEVICE = "auto"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8765
 DEFAULT_ENGINE = "whisper"
-DEFAULT_BEAM_SIZE = 1
+DEFAULT_BEAM_SIZE = 5
 
 ALLOWED_DEVICES = ("auto", "cpu", "cuda")
 ALLOWED_ENGINES = ("whisper", "mock")

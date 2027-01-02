@@ -8,6 +8,9 @@ from typing import Protocol, runtime_checkable
 
 import numpy as np
 
+from .config import DEFAULT_BEAM_SIZE, DEFAULT_DEVICE, DEFAULT_MODEL
+from .cuda_runtime import configure_cuda_runtime, registered_cuda_dll_dirs
+
 TARGET_RATE = 16000
 
 
@@ -102,10 +105,10 @@ class WhisperBackend:
 
     def __init__(
         self,
-        model: str = "small",
-        device: str = "auto",
+        model: str = DEFAULT_MODEL,
+        device: str = DEFAULT_DEVICE,
         compute_type: str | None = None,
-        beam_size: int = 1,
+        beam_size: int = DEFAULT_BEAM_SIZE,
         cpu_threads: int = 0,
     ):
         self.model_name = model
@@ -139,14 +142,19 @@ class WhisperBackend:
             return self._model
         with self._load_lock:
             if self._model is None:
-                try:
-                    from faster_whisper import WhisperModel
-                except Exception as exc:  # pragma: no cover - depends on install
-                    raise BackendError(f"faster-whisper is not installed: {exc}") from exc
                 device = self.resolve_device()
                 if device == "auto":
                     device = "cpu"
                 compute_type = self.resolve_compute_type(device)
+                if device == "cuda":
+                    configure_cuda_runtime()
+                try:
+                    from faster_whisper import WhisperModel
+                except Exception as exc:  # pragma: no cover - depends on install
+                    raise BackendError(
+                        f"faster-whisper is not installed: {exc}. "
+                        "Install the ASR dependencies with `uv sync --project asr`."
+                    ) from exc
                 kwargs = {}
                 if self.cpu_threads > 0:
                     kwargs["cpu_threads"] = self.cpu_threads
@@ -158,6 +166,21 @@ class WhisperBackend:
                         **kwargs,
                     )
                 except Exception as exc:
+                    if device == "cuda":
+                        dirs = registered_cuda_dll_dirs()
+                        dirs_note = (
+                            f"registered CUDA DLL dirs: {dirs}"
+                            if dirs
+                            else "no nvidia-* CUDA DLL dirs found in site-packages (or CUDA_PATH/bin)"
+                        )
+                        raise BackendError(
+                            f"CUDA init failed while loading Whisper model {self.model_name!r} "
+                            f"(device=cuda, compute_type={compute_type}): {exc}. "
+                            f"[{dirs_note}] Install the CUDA 12/cuDNN 9 runtime with "
+                            "`uv sync --project asr --extra gpu` (nvidia-cublas-cu12 + nvidia-cudnn-cu12), "
+                            "or install a system CUDA 12 toolkit + cuDNN 9 and set CUDA_PATH, "
+                            "or force CPU with ASR_DEVICE=cpu."
+                        ) from exc
                     raise BackendError(
                         f"failed to load Whisper model {self.model_name!r} "
                         f"(device={device}, compute_type={compute_type}): {exc}"
@@ -208,10 +231,10 @@ class WhisperBackend:
 
 def create_backend(
     engine: str = "whisper",
-    model: str = "small",
-    device: str = "auto",
+    model: str = DEFAULT_MODEL,
+    device: str = DEFAULT_DEVICE,
     compute_type: str | None = None,
-    beam_size: int = 1,
+    beam_size: int = DEFAULT_BEAM_SIZE,
     cpu_threads: int = 0,
 ) -> ASRBackend:
     eng = (engine or "").strip().lower()

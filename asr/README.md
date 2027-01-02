@@ -12,90 +12,200 @@ Features:
 - `GET /health`: readiness/config summary.
 - Chinese + English (`zh`, `en`) with `auto` detection by Whisper; forced `zh`/`en`
   supported; any other `language` value is rejected.
+- GPU acceleration (CUDA 12 + cuDNN 9) on Windows via pip `nvidia-*` wheels and an
+  automatic DLL-path setup in `asr/cuda_runtime.py`; CPU-only installs still work.
 - Pluggable backend: `faster-whisper` (default) or deterministic `mock` (`ASR_ENGINE=mock`)
-  used by the test suite so tests need no model download.
+  used by the test suite so tests need no model download, GPU, or network.
 - Opt-in vocal-only input: the API accepts mono PCM, so the board's existing vocal
   extraction (center-channel STFT mask) can be sent instead of the stereo mix.
+- Default model/decoding: **`large-v3`**, device `auto` (CUDA when available),
+  `float16` on CUDA / `int8` on CPU, beam size **5** — chosen from GPU measurements
+  below for the best Chinese + English quality that fits an 8 GB RTX 4060.
 
 ## Files
 
 ```text
 asr/
   pyproject.toml     uv project (fastapi, uvicorn, numpy, faster-whisper; dev: pytest, httpx)
+                     optional extra `gpu` (Windows: nvidia-cublas-cu12==12.9.2.10, nvidia-cudnn-cu12==9.29.0.40)
   uv.lock            pinned resolution
   app.py             FastAPI app factory, /health, /v1/transcribe, UTF-8 JSON envelope
   audio.py           S16LE decode, stereo->mono, 16 kHz resampler, silence check
   backend.py         ASRBackend protocol, WhisperBackend (lazy faster-whisper), MockBackend
-  config.py          env/CLI settings (ASR_MODEL, ASR_DEVICE, ASR_COMPUTE_TYPE, ...)
+  cuda_runtime.py    Windows CUDA/cuDNN DLL discovery + os.add_dll_directory registration
+  config.py          env/CLI settings (defaults: large-v3, auto, beam 5, 0.0.0.0:8765)
   server.py          CLI/uvicorn entrypoint (`python -m asr.server`)
-  tests/             pytest suite (audio, API with mock backend, backend/config)
+  benchmark.py       reproducible latency / VRAM benchmark script (nvidia-smi sampling)
+  tests/             pytest suite (audio, API with mock backend, backend/config, CUDA runtime)
 ```
 
 ## Install and run on the PC
 
-Requirements: Python 3.11+ and [`uv`](https://docs.astral.sh/uv/). Run from the repository
-root so the `asr` package is importable:
+Requirements: Python 3.11+ (tested on 3.14.3) and [`uv`](https://docs.astral.sh/uv/).
+
+### GPU (recommended; Windows + NVIDIA RTX)
 
 ```powershell
-uv sync --project asr                          # creates asr/.venv, installs deps
-uv run --project asr python -m asr.server      # 0.0.0.0:8765, model=small, device=auto
+# From the repository root
+uv sync --project asr --extra gpu          # installs app deps + CUDA 12 cuBLAS/cuDNN 9 wheels
+uv run --project asr --extra gpu python -m asr.server --host 0.0.0.0 --port 8765
 ```
 
-Alternative (run script directly from `asr/`):
+Or from `asr/`:
 
 ```powershell
 cd asr
-uv sync
-uv run python server.py --model small --device auto
+uv sync --extra gpu
+uv run --extra gpu python server.py --host 0.0.0.0 --port 8765
 ```
 
-Useful flags (override env vars):
+`uv sync` without `--extra gpu` prunes the GPU wheels, so keep `--extra gpu` on the
+`uv run` command when using GPU. No system-wide CUDA toolkit is required:
 
-```text
---host 0.0.0.0            bind address (ASR_HOST)
---port 8765               bind port (ASR_PORT)
---model small             Whisper model name or local model directory (ASR_MODEL)
---device auto             auto | cpu | cuda (ASR_DEVICE)
---compute-type int8       ctranslate2 compute type (ASR_COMPUTE_TYPE)
---engine whisper          whisper | mock (ASR_ENGINE)
---beam-size 1             Whisper beam size (ASR_BEAM_SIZE)
---cpu-threads 0           ctranslate2 CPU threads, 0 = auto (ASR_CPU_THREADS)
+- `pyproject.toml` optional extra `gpu` pins the Windows wheels that contain CUDA 12
+  cuBLAS and cuDNN 9 DLLs:
+  `nvidia-cublas-cu12==12.9.2.10` (pulls `nvidia-cuda-nvrtc-cu12==12.9.86`) and
+  `nvidia-cudnn-cu12==9.29.0.40`. They are pinned because newer
+  `nvidia-cublas-cu12` releases (e.g. 12.9.3.13) have no `win_amd64` wheel.
+- `asr/cuda_runtime.py` locates `nvidia/cublas/bin`, `nvidia/cudnn/bin`,
+  `nvidia/cuda_runtime/bin`, `nvidia/cuda_nvrtc/bin` inside site-packages (plus
+  `%CUDA_PATH%\bin` if a system toolkit is installed), calls `os.add_dll_directory`
+  (handles kept alive) and prepends the dirs to `PATH` **before** faster-whisper loads
+  the CUDA model on Windows. Without this ctranslate2 fails with
+  `Library cublas64_12.dll is not found or cannot be loaded`.
+- Verified versions on the test machine (RTX 4060 Laptop 8 GB, driver 621.40):
+  `nvidia-cublas-cu12 12.9.2.10`, `nvidia-cudnn-cu12 9.29.0.40`,
+  `nvidia-cuda-nvrtc-cu12 12.9.86`, `ctranslate2 4.9.5`, `faster-whisper 1.2.1`.
+- `ASR_DEVICE=auto` resolves to CUDA when `ctranslate2` reports a CUDA device, else CPU.
+  If CUDA init/model load fails (e.g. GPU wheels not installed, driver mismatch), the
+  backend raises a clear error listing registered DLL dirs and the fix:
+  `uv sync --project asr --extra gpu` (or system CUDA 12 toolkit + cuDNN 9 via
+  `CUDA_PATH`), or force CPU with `ASR_DEVICE=cpu`. It does not silently downgrade.
+- Verify GPU readiness:
+
+```powershell
+uv run --project asr --extra gpu python -c "from asr.backend import WhisperBackend; print(WhisperBackend().info())"
+# {'engine': 'faster-whisper', 'model': 'large-v3', 'device': 'cuda', 'compute_type': 'float16'}
 ```
 
-Defaults: `ASR_MODEL=small`, `ASR_DEVICE=auto` (CUDA if available, else CPU),
-`ASR_COMPUTE_TYPE` unset → `int8` on CPU / `float16` on CUDA, `ASR_HOST=0.0.0.0`,
-`ASR_PORT=8765`, `ASR_BEAM_SIZE=1`, `ASR_CPU_THREADS=0`.
+Linux GPU hosts use the system NVIDIA driver + CUDA 12 / cuDNN 9 runtime
+(see the faster-whisper/ctranslate2 GPU docs); the Windows pip-extra path above is what
+was implemented and measured here.
 
-### Model download / selection
+### CPU-only
 
-`faster-whisper` downloads the model from Hugging Face on the **first transcribe call**
-(`/health` does not download or load it), caching it under
-`%USERPROFILE%\.cache\huggingface\hub\` (Linux/macOS: `~/.cache/huggingface/hub/`).
-The first request therefore includes download + load time.
+```powershell
+uv sync --project asr
+uv run --project asr python -m asr.server --host 0.0.0.0 --port 8765 --model small --device cpu --compute-type int8
+```
 
-| Model | Disk (approx) | Recommended device / compute type |
-|---|---|---|
-| `tiny` | ~75 MB | CPU `int8` (smoke tests only, weak Chinese) |
-| `base` | ~145 MB | CPU `int8` |
-| `small` (default) | ~484 MB | CPU `int8` or GPU `float16` |
-| `medium` | ~1.5 GB | GPU `float16` (CPU works but slow) |
-| `large-v3` | ~3.1 GB | GPU `float16` (best accuracy for Chinese/English lyrics) |
+CPU-only installs need no `nvidia-*` packages. `large-v3` is the code default; on CPU
+override `ASR_MODEL=base` or `small` (large models are slow on CPU). `small` CPU `int8`
+RTF was ~0.4 for a 4 s clip in the earlier dev smoke; `large-v3` CPU is not real-time.
 
-For offline use, pre-download a faster-whisper model directory (e.g. the Hugging Face
-snapshot with `model.bin`, `config.json`, `tokenizer.json`, `vocabulary.txt`) and set
-`ASR_MODEL` to that local path. `ASR_COMPUTE_TYPE` accepts any ctranslate2 type the
-device supports (`int8`, `float16`, `float32`, `int8_float16`, ...).
+### Flags and environment variables
+
+CLI flags override environment variables; both override code defaults:
+
+| Env | CLI flag | Default | Meaning |
+|---|---|---|---|
+| `ASR_MODEL` | `--model` | `large-v3` | Whisper model name (`tiny`/`base`/`small`/`medium`/`large-v3`) or local model dir |
+| `ASR_DEVICE` | `--device` | `auto` | `auto` (CUDA if available, else CPU), `cpu`, `cuda` |
+| `ASR_COMPUTE_TYPE` | `--compute-type` | unset | ctranslate2 compute type; unset → `float16` on CUDA, `int8` on CPU (`int8`, `float16`, `float32`, `int8_float16`, ...) |
+| `ASR_BEAM_SIZE` | `--beam-size` | `5` | Whisper beam size (`1` for lowest latency) |
+| `ASR_ENGINE` | `--engine` | `whisper` | `whisper` or `mock` (deterministic tests/dev) |
+| `ASR_HOST` | `--host` | `0.0.0.0` | bind address |
+| `ASR_PORT` | `--port` | `8765` | bind port |
+| `ASR_CPU_THREADS` | `--cpu-threads` | `0` | ctranslate2 CPU threads (0 = auto) |
+
+Model download: `faster-whisper` downloads the model from Hugging Face on the **first
+transcribe call** (`/health` does not load or download it), caching under
+`%USERPROFILE%\.cache\huggingface\hub\` (Linux/macOS `~/.cache/huggingface/hub/`).
+`large-v3` `model.bin` is ~3.09 GB (`medium` ~1.5 GB, `small` ~484 MB, `base` ~145 MB,
+`tiny` ~75 MB). If the hub download stalls on your network, either
+`uv pip install hf_transfer` and set `HF_HUB_ENABLE_HF_TRANSFER=1`, or pre-download the
+snapshot and pass its local directory as `ASR_MODEL`. Model files stay in the cache
+and are never committed.
+
+## Recommended model and measured GPU results
+
+Test machine: NVIDIA GeForce RTX 4060 Laptop GPU (8188 MiB), driver 621.40, Windows 11,
+Python 3.14.3, ctranslate2 4.9.5, faster-whisper 1.2.1, CUDA 12 cuBLAS + cuDNN 9 from
+the `gpu` extra. Desktop GPU usage baseline during the runs was ~2.3–2.6 GB, so
+"peak total" is against 8188 MiB.
+
+Clips were synthesized with Windows SAPI TTS voices (Zira en-US, Huihui zh-CN), converted
+to 16 kHz mono; **no real song/music clip was available, so singing/lyrics accuracy is
+not measured here**. Latencies are warm median of 3 runs after one warmup call; `load`
+is cold model load from disk (model already cached); VRAM is sampled from `nvidia-smi`
+every 50 ms.
+
+| Model / compute / beam | load | model VRAM Δ | peak VRAM Δ (total peak) | en 2.94 s | en 5.32 s | zh 3.16 s | zh 5.30 s |
+|---|---|---|---|---|---|---|---|
+| `medium` float16 beam1 | 4.55 s | 1555 MB | 1830 MB (4261 MB) | 0.695 s (RTF 0.24) | 0.972 s (0.18) | 0.774 s (0.25) | 1.148 s (0.22) |
+| `medium` int8_float16 beam1 | 8.11 s | — | 1049 MB | not timed | not timed | not timed | not timed |
+| `large-v3` float16 beam1 | 10.01 s | 3056 MB | 3484 MB (5967 MB) | 1.025 s (0.35) | 1.349 s (0.25) | 1.141 s (0.36) | 1.645 s (0.31) |
+| `large-v3` int8_float16 beam1 | 16.95 s | 1620 MB | 2198 MB (4688 MB) | 1.198 s (0.41) | 1.495 s (0.28) | 1.372 s (0.44) | 2.111 s (0.40) |
+| `large-v3` float16 beam5 | 10.30 s | 3034 MB | 3529 MB (5846 MB) | 1.090 s (0.37) | 1.585 s (0.30) | 1.222 s (0.39) | 1.941 s (0.37) |
+
+Clip texts and transcripts (all four models produced the same transcript on the clean
+clips): en3 "Hello everyone, welcome to the audio studio."; en5 same + "Today we test
+real-time subtitles."; zh3 "大家好,欢迎使用音频工作室。"; zh5 "大家好,欢迎使用音频工作室,今天测试实时字幕系统。".
+
+Clean-clip transcripts did not separate the models, so a harder set was compared
+(`medium` vs `large-v3`, float16/int8_float16, beam 1, same TTS voices; noisy clips add
+synthetic Gaussian noise):
+
+| Clip | Transcript | `medium` float16 | `large-v3` float16 | `large-v3` int8_float16 |
+|---|---|---|---|---|
+| zh_hard 7.28 s (numbers/date/weather) | 二零二七年一月二日，星期六，气温零下三度，请记得带伞。 | `2027年1月2日,星期六,氣溫零下3度,請記得帶傘。` (Traditional) | `2027年1月2日,星期六,气温零下3度,请记得带伞。` (Simplified) | same as large-v3 float16 |
+| zh_mixed 6.95 s (zh + English) | 今天我们来测试 Whisper 模型对中文和 English 混合语音的识别效果。 | `...中文和英文混合...` (translated "English") | `...中文和English混合...` (kept code-switch) | same as large-v3 float16 |
+| en_hard 5.53 s (tongue twister) | The sixth sheikhs sixth sheep is said to be the hardest tongue twister in the English language. | correct | correct | correct |
+| en5_noisy (SNR 10 dB) | same as en5 | correct | correct | correct |
+| zh5_noisy (SNR 15 dB) | same as zh5 | correct | correct | correct |
+
+Full HTTP service check with default settings (`create_app()`, real GPU, 48 kHz stereo
+PCM from the TTS clips): `/health` → `{"ok":true,"model":"large-v3","device":"cuda"}`;
+silence → `status=2`; first English call 13.51 s (cold model load ~10 s included),
+then warm Chinese 3.16 s clip 1.29 s, hard 7.28 s Chinese clip 2.03 s, Simplified
+Chinese transcripts as above.
+
+### Why `large-v3` float16 beam 5 is the default
+
+- `large-v3` produced faithful Simplified Chinese and preserved code-switched English
+  where `medium` produced Traditional characters / translated the English word; both
+  were accurate on clean English/Chinese TTS and noisy clips.
+- On the 8 GB RTX 4060, `large-v3` `float16` peaks at ~5.8–6.0 GB total GPU use
+  (including ~2.4 GB desktop baseline), leaving ~2.2 GB headroom; cold load ~10 s,
+  warm RTF 0.31–0.39.
+- Beam 5 costs only ~6–18% over beam 1 on these clips and gives better decoding on
+  ambiguous speech; set `ASR_BEAM_SIZE=1` (or `--beam-size 1`) for minimum latency.
+- If VRAM is tighter (e.g. a browser/game using several GB), use
+  `ASR_COMPUTE_TYPE=int8_float16`: similar transcript quality, peak model delta
+  ~2.2 GB (vs ~3.5 GB), but ~17 s cold load and ~10–30% slower warm inference in the
+  table above. For faster CPU-side/GPU inference at some quality cost use
+  `ASR_MODEL=medium` (peak ~1.8 GB, ~0.7–1.15 s warm for 3–5 s clips). `tiny`/`base`
+  are not recommended for Chinese subtitles.
+
+Reproduce the benchmark (model files cached, not committed):
+
+```powershell
+uv run --project asr --extra gpu python -m asr.benchmark `
+  --wav clips/en3.wav clips/en5.wav clips/zh3.wav clips/zh5.wav `
+  --models medium large-v3 --compute-types float16 int8_float16 `
+  --beam-sizes 1 --device cuda --reps 3
+```
 
 ## HTTP API
 
 ### `GET /health`
 
 ```json
-{"ok": true, "model": "small", "device": "cpu"}
+{"ok": true, "model": "large-v3", "device": "cuda"}
 ```
 
 `device` is the configured/resolved device (`cpu`/`cuda`, or `auto` if unresolved);
-`model` is the configured model name/path.
+`model` is the configured model name/path. Health does not load the model.
 
 ### `POST /v1/transcribe`
 
@@ -132,7 +242,7 @@ Response (always HTTP 200 JSON envelope, UTF-8 without `\uXXXX` escaping):
 ```json
 {
   "status": 0,
-  "text": "你好，世界",
+  "text": "大家好，欢迎使用音频工作室。",
   "language": "zh",
   "window_start_ms": 1000,
   "window_end_ms": 4000,
@@ -160,13 +270,13 @@ curl.exe -s -X POST "http://192.168.7.1:8765/v1/transcribe?start_ms=0&window_ms=
 Notes / limits:
 
 - The service is stateless per request: `condition_on_previous_text=False`,
-  `vad_filter=False`, `beam_size=1` by default. Each 3 s window is transcribed
+  `vad_filter=False`, beam size from settings (default 5). Each window is transcribed
   independently.
 - No authentication: bind to the direct-Ethernet/lab interface and do not expose the
   port to untrusted networks.
-- Backend inference for the Whisper engine is serialized (`threading.Lock`); the
-  FastAPI handler runs it in a threadpool so `/health` stays responsive.
-- Errors are ASCII/UTF-8 text in `error`; an unexpected backend exception is returned as
+- Whisper inference is serialized per backend (`threading.Lock`); the FastAPI handler
+  runs it in a threadpool so `/health` stays responsive.
+- Backend errors (including CUDA init failures) are returned as
   `{"status": 1, "error": "asr backend error: ..."}` with window fields preserved.
 
 ## Windows firewall and direct Ethernet
@@ -200,6 +310,17 @@ Start the board daemon with the ASR endpoint (flags defined by the board daemon)
 audio-noded --asr-url http://192.168.7.1:8765 --asr-language auto
 ```
 
+PC service command for the board (defaults already bind `0.0.0.0:8765`, `large-v3`,
+CUDA `float16`, beam 5):
+
+```powershell
+uv run --project asr --extra gpu python -m asr.server --host 0.0.0.0 --port 8765
+# model override examples:
+#   --model medium            or  ASR_MODEL=medium
+#   --compute-type int8_float16
+#   --beam-size 1
+```
+
 The board sends each window's raw PCM as the request body with query parameters
 matching the stream format (`rate=48000`, `channels=2` for stereo mix, `window_ms=3000`,
 `start_ms` = window start in the stream timeline). When vocal extraction is enabled on
@@ -212,16 +333,18 @@ forwarded to the client as subtitles.
 
 - Suggested streaming: **3 s window, 1 s hop** (overlapping; each request carries the
   last 3 s ending at the current position, `start_ms = window_end - 3000`). Send windows
-  sequentially; a slow response should not queue unbounded windows (drop stale windows
-  on the board).
+  sequentially; if inference cannot keep up with the hop, keep only the latest window
+  and drop stale ones instead of queuing unbounded.
 - End-to-end subtitle latency ≈ window fill time (up to 3 s) + upload + inference +
-  display. With 1 s hop, new text appears about once per second once inference keeps up.
-- Expected inference speed (guidance; only `tiny` was measured here): RTF
-  (inference time / audio duration) on a desktop CPU is roughly 0.3–1.0 for `small`
-  `int8`, so a 3 s window takes ~1–3 s; GPU `medium`/`large-v3` `float16` is typically
-  well below real time (RTF ≪ 1). First request adds model load time.
-- Accuracy vs. latency: `tiny` is for smoke tests only; use `small` (CPU) or
-  `medium`/`large-v3` (GPU) for usable Chinese and English lyrics/subtitles.
+  display. First request after server start also includes cold model load
+  (~10 s for `large-v3` float16 from disk; model download on first run is extra).
+- Measured inference on the RTX 4060: `large-v3` float16 beam 5 takes ~1.1–1.2 s for a
+  3 s clip and ~1.6–1.9 s for a 5 s clip (RTF 0.31–0.39); `medium` float16 beam 1 takes
+  ~0.7–0.8 s (3 s) and ~1.0–1.15 s (5 s). With a 1 s hop, `medium` has more headroom;
+  for `large-v3` use a 1.5–2 s hop or drop stale windows, or lower the beam size.
+- Quality vs. speed: `large-v3` float16 beam 5 (default) for best Chinese/English
+  quality; `medium` float16 (lower VRAM/latency) or `large-v3` int8_float16 (lower
+  VRAM) as alternatives. `tiny`/`base` are only for smoke tests / CPU fallback.
 
 ### Optional vocal separation (Demucs)
 
@@ -238,33 +361,25 @@ uv run --project asr python -m pytest asr/tests -q
 cd asr; uv run python -m pytest -q
 ```
 
-The suite (73 tests) is fully offline and uses `MockBackend` for HTTP tests; it covers:
+The suite (**84 tests**, ~3 s) is fully offline and deterministic — no model downloads,
+no network, no GPU required. HTTP tests use `MockBackend`; GPU tests use fake Whisper
+model classes. Coverage:
 
 - PCM decode/validation, stereo→mono average, 48k→16k tone/length, 12 kHz attenuation
   (anti-alias), 44.1k and 8k resampling, silence threshold.
-- `GET /health` with mock and whisper backends (no model load).
+- `GET /health` with mock and whisper backends (no model load); defaults
+  (`large-v3`, auto device, beam 5).
 - `POST /v1/transcribe`: English and Chinese UTF-8 responses (raw UTF-8 bytes, no
   `\u` escapes), forced `zh`/`en` and auto detection, 3 s 48k stereo 576000-byte body,
   stereo mixdown level, 44.1k timing, defaults, content-type variants.
 - Status 2: silence (backend not called), low energy, backend empty/whitespace text.
-- Status 1: all invalid query values (missing/negative/non-int `start_ms`, bad
-  `window_ms`/`rate`/`channels`/`language`, bad content-type), empty/odd/misaligned body,
-  body longer than `window_ms`, oversized body, backend exception with UTF-8 error text.
-- Backend/config: mock queue, whisper lazy model info (cpu int8 / cuda float16 / custom),
+- Status 1: all invalid query values, empty/odd/misaligned body, body longer than
+  `window_ms`, oversized body, backend exception with UTF-8 error text.
+- CUDA runtime: discovery of `nvidia/*/bin` DLL dirs from site-packages, `CUDA_PATH`
+  fallback, dedupe, idempotent `os.add_dll_directory`/PATH registration; device `auto`
+  resolves CUDA via `ctranslate2.get_cuda_device_count()`; fake-model construction
+  checks `device=cuda`, `compute_type=float16`, beam/vad/condition flags; CUDA model
+  load failure raises a clear `BackendError` with install guidance (`--extra gpu`,
+  `ASR_DEVICE=cpu`) while CPU load failure stays a normal load error.
+- Backend/config: mock queue, lazy whisper info (cpu int8 / cuda float16 / custom),
   engine dispatch, env parsing/validation, overrides, CLI parser.
-
-### Real Whisper smoke test (executed once during development)
-
-Run on Windows CPU (`--model tiny --device cpu --compute-type int8`), posting 48 kHz
-stereo PCM converted from Windows SAPI TTS clips:
-
-| Case | Result |
-|---|---|
-| `GET /health` | `{"ok": true, "model": "tiny", "device": "cpu"}` |
-| 3 s 48k stereo silence (`window_ms=3000`) | `status=2`, `text=""`, `language=""`, `window_end_ms=3000` |
-| English TTS 3.90 s (`language=auto`) | `status=0`, `language="en"`, `text="Hello, this is a test of real-time subtitles."`; latency 17.95 s (cold: includes ~75 MB model download + load) |
-| Chinese TTS 4.09 s (`language=auto`) | `status=0`, `language="zh"`, `text="大家好,這是一段時時次穆特勢"` (tiny model mis-recognized part of the TTS sentence; `zh` detection correct); latency 1.60 s warm (RTF ≈ 0.39) |
-
-Model cache: `C:/Users/zizim/.cache/huggingface/hub/models--Systran--faster-whisper-tiny`
-(~75 MB), not committed. Note: the Chinese text above is the raw tiny-model output, not
-a quality claim; use `small`/`medium`/`large-v3` for real Chinese subtitles.
