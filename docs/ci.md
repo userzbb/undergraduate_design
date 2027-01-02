@@ -143,8 +143,9 @@ The workflow steps are:
 ## 5. Downloading artifacts with `gh` (no hardcoded run IDs)
 
 Always resolve the newest successful run from `gh run list`; never copy a run
-ID or run number into scripts or docs. Artifacts from `gh run download` land in
-subdirectories named after the artifact.
+ID or run number into scripts or docs. With `-n <artifact>`, files are extracted
+directly into `-D <dir>`; without `-n`, each artifact gets its own subdirectory
+named after the artifact.
 
 PowerShell (Windows):
 
@@ -182,8 +183,9 @@ tag=$(gh release list --limit 1 --json tagName --jq '.[0].tagName')
 gh release download "$tag" -D build/release
 ```
 
-- `ci.yml` downloads `build/client/audio-link-windows/` containing
-  `audio-link.exe` and `audio-link-amd64-installer.exe`.
+- `ci.yml` downloads `build/client/` containing `audio-link.exe` and
+  `audio-link-amd64-installer.exe` (because `-n audio-link-windows` extracts
+  directly).
 - `build-hardware.yml` downloads `build/hardware/audio-hardware-<run_number>/`
   and `build/hardware/audio-sdt/`.
 - `build-image.yml` downloads `build/image/audio-edf-<run_number>/` containing
